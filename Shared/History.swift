@@ -82,15 +82,40 @@ actor HistoryStore {
     let supportsCategories: Bool
     let writable: Bool
 
-    static func shared(readOnly: Bool = false) async throws -> HistoryStore {
+    private static func directory(readOnly: Bool) throws -> URL {
         do {
-            let root = try HistoryContainer.url()
-            return try HistoryStore(directory: root.appendingPathComponent("History", isDirectory: true), readOnly: readOnly)
+            return try HistoryContainer.url().appendingPathComponent("History", isDirectory: true)
         } catch HistoryError.sharedContainer {
             let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                     appropriateFor: nil, create: !readOnly)
-            return try HistoryStore(directory: root.appendingPathComponent("ClipboardHistory", isDirectory: true),
-                                    readOnly: readOnly)
+            return root.appendingPathComponent("ClipboardHistory", isDirectory: true)
+        }
+    }
+
+    static func shared(readOnly: Bool = false) async throws -> HistoryStore {
+        try HistoryStore(directory: directory(readOnly: readOnly), readOnly: readOnly)
+    }
+
+    struct OpeningPage {
+        let settings: HistorySettings
+        let categories: [ClipCategory]
+        let rows: [ClipRow]
+    }
+
+    // Read just enough real history for the first frame, even on a new controller.
+    // The normal session opens independently for paging, pasteboard access and edits.
+    static func openingPage(in folder: URL? = nil, now: Date = Date()) throws -> OpeningPage {
+        let directory = try folder ?? self.directory(readOnly: true)
+        let db = try Database(url: directory.appendingPathComponent("History.sqlite3"), readOnly: true, busyTimeout: 0)
+        return try db.withReadDeadline {
+            try db.transaction(readOnly: true) {
+                let tables = try db.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('categories','pins')") { $0.text(0) }
+                let settings = try readState(db, writable: false).settings
+                let groups = tables.contains("categories")
+                return try OpeningPage(settings: settings, categories: readCategories(db, supportsCategories: groups),
+                    rows: readRows(db, supportsPins: tables.contains("pins"), supportsCategories: groups, after: nil,
+                                   limit: 12, matching: "", category: ClipCategory.ordinary.id, ordinaryCutoff: settings.cutoff(at: now)))
+            }
         }
     }
 
@@ -156,6 +181,10 @@ actor HistoryStore {
     }
 
     func state() throws -> HistoryState {
+        try Self.readState(db, writable: writable)
+    }
+
+    private static func readState(_ db: Database, writable: Bool) throws -> HistoryState {
         // A read-only keyboard can open the old database before either process can migrate it.
         let days = writable ? "days" : "CASE WHEN (SELECT user_version FROM pragma_user_version)=0 THEN \(HistorySettings.defaultRetention) ELSE days END"
         let result = try db.query("SELECT " + days + ",auto_switch,revision,boot,counter,last_key FROM state WHERE id=1") { row in
@@ -170,6 +199,29 @@ actor HistoryStore {
 
     func page(after cursor: ClipRow? = nil, limit: Int = 60, matching query: String = "", category: String? = nil,
               ordinaryCutoff: TimeInterval? = nil) throws -> [ClipRow] {
+        try Self.readRows(db, supportsPins: supportsPins, supportsCategories: supportsCategories, after: cursor,
+                          limit: limit, matching: query, category: category, ordinaryCutoff: ordinaryCutoff)
+    }
+
+    private static func readRows(_ db: Database, supportsPins: Bool, supportsCategories: Bool, after cursor: ClipRow?,
+                                 limit: Int, matching query: String, category: String?, ordinaryCutoff: TimeInterval?) throws -> [ClipRow] {
+        if supportsPins, cursor == nil, query.isEmpty, category == ClipCategory.ordinary.id, let cutoff = ordinaryCutoff, limit > 0 {
+            // The recency index can stop at the visible page. Ordering a left join
+            // by pin rank would sort the entire history even for twelve previews.
+            let ordinary = supportsCategories ? " AND NOT EXISTS(SELECT 1 FROM filing f WHERE f.id=c.id)" : ""
+            let sql = """
+                WITH pinned AS (
+                    SELECT c.id,c.preview,c.is_image,c.updated,p.pinned FROM pins p JOIN clips c ON c.id=p.id
+                    WHERE p.pinned>0 \(ordinary) ORDER BY p.pinned DESC,c.updated DESC,c.id DESC LIMIT ?
+                ), recent AS (
+                    SELECT c.id,c.preview,c.is_image,c.updated,0 FROM clips c
+                    WHERE c.updated>? \(ordinary) AND NOT EXISTS(SELECT 1 FROM pins p WHERE p.id=c.id AND p.pinned>0)
+                    ORDER BY c.updated DESC,c.id DESC LIMIT ?
+                )
+                SELECT * FROM pinned UNION ALL SELECT * FROM recent ORDER BY 5 DESC,4 DESC,1 DESC LIMIT ?
+                """
+            return try db.query(sql, [.integer(limit), .real(cutoff), .integer(limit), .integer(limit)], map: decodeRow)
+        }
         let rank = supportsPins ? "COALESCE(p.pinned,0)" : "0.0"
         var sql = "SELECT c.id,c.preview,c.is_image,c.updated," + rank + " FROM clips c "
         if supportsPins { sql += "LEFT JOIN pins p ON p.id=c.id " }
@@ -196,9 +248,11 @@ actor HistoryStore {
         }
         if !conditions.isEmpty { sql += "WHERE " + conditions.joined(separator: " AND ") + " " }
         sql += "ORDER BY 5 DESC,c.updated DESC,c.id DESC LIMIT ?"
-        return try db.query(sql, values + [.integer(limit)]) {
-            ClipRow(id: $0.text(0), preview: $0.text(1), isImage: $0.integer(2) != 0, updated: $0.real(3), pinnedAt: $0.real(4))
-        }
+        return try db.query(sql, values + [.integer(limit)], map: decodeRow)
+    }
+
+    private static func decodeRow(_ row: SQLRow) -> ClipRow {
+        ClipRow(id: row.text(0), preview: row.text(1), isImage: row.integer(2) != 0, updated: row.real(3), pinnedAt: row.real(4))
     }
 
     func body(_ id: String) throws -> ClipBody {

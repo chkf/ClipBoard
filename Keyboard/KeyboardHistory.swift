@@ -16,9 +16,6 @@ struct KeyboardHistory: View {
     @Environment(\.keyboardFeedback) private var feedback
     @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .title3) private var categorySize: CGFloat = 20
-    private var showsContent: Bool {
-        presentation.settings || presentation.categoryRequest != nil || session.entryPhase != .preparing
-    }
 
     var body: some View {
         GeometryReader { bounds in
@@ -67,16 +64,13 @@ struct KeyboardHistory: View {
                     categoryList(row).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     categoryStrip(height: headerHeight, width: bounds.size.width)
-                        .frame(height: panel == .categories ? bounds.size.height : headerHeight)
-                    if panel != .categories {
+                        .frame(height: headerHeight)
+                    if panel == .categories {
+                        expandedCategories
+                    } else {
                         content(rowHeight: rowHeight).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-            }
-                .opacity(showsContent ? 1 : 0)
-                .allowsHitTesting(showsContent).accessibilityHidden(!showsContent)
-            if !showsContent && presentation.needsGlobe {
-                SystemGlobe(install: globe).frame(width: 44, height: headerHeight)
             }
         }
         .onChange(of: presentation.appearanceID) { _, _ in panel = .history }
@@ -91,26 +85,23 @@ struct KeyboardHistory: View {
         let usableWidth = max(1, width - 48 - (presentation.needsGlobe ? 44 : 0))
         return HStack(alignment: .top, spacing: 0) {
             if presentation.needsGlobe { SystemGlobe(install: globe).frame(width: 44, height: height) }
-            ScrollViewReader { scroll in
-                Group {
-                    if expanded {
-                        ScrollView(.vertical) {
-                            CategoryFlow {
-                                categoryButtons(height: height, width: usableWidth, expanded: true)
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else {
-                        ScrollView(.horizontal) {
-                            LazyHStack(spacing: 1) {
-                                categoryButtons(height: height, width: usableWidth, expanded: false)
+            if expanded {
+                Text("全部分类").font(.headline).padding(.leading, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else {
+                ScrollViewReader { scroll in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 1) {
+                            ForEach(session.categories) { group in
+                                CategoryButton(category: group, selected: session.category == group.id,
+                                               layout: .strip(height: height, maximumWidth: usableWidth), fontSize: categorySize,
+                                               choose: { feedback(); browse(group) }, manage: { feedback(); panel = .actions })
+                                    .id(group.id)
                             }
                         }
-                    }
-                }.padding(.horizontal, 2).scrollIndicators(.hidden).clipped()
-                    .onChange(of: expanded, initial: true) { _, _ in
-                        scroll.scrollTo(session.category, anchor: expanded ? .top : .center)
-                    }
-                    .onChange(of: session.category) { _, value in scroll.scrollTo(value, anchor: .center) }
+                    }.padding(.horizontal, 2).scrollIndicators(.hidden).clipped()
+                        .onChange(of: session.category, initial: true) { _, value in scroll.scrollTo(value, anchor: .center) }
+                }
             }
             CategoryDisclosure(expanded: expanded) {
                 feedback()
@@ -124,12 +115,22 @@ struct KeyboardHistory: View {
         }
     }
 
-    private func categoryButtons(height: CGFloat, width: CGFloat, expanded: Bool) -> some View {
-        ForEach(session.categories) { category in
-            CategoryButton(category: category, selected: session.category == category.id, expanded: expanded,
-                           fontSize: categorySize, height: height, maximumWidth: width,
-                           choose: { feedback(); browse(category) }, manage: { feedback(); panel = .actions })
-                .id(category.id)
+    private var expandedCategories: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                CategoryGrid(categories: session.categories) { group in
+                    let selected = session.category == group.id
+                    CategoryCard(category: group, selected: selected)
+                        .accessibilityHidden(true)
+                        .overlay {
+                            CategoryButton(category: group, selected: selected, layout: .card, fontSize: categorySize,
+                                           choose: { feedback(); browse(group) },
+                                           manage: { feedback(); panel = .actions })
+                        }.id(group.id)
+                }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
+            }.onAppear {
+                if session.category != ClipCategory.ordinary.id { scroll.scrollTo(session.category, anchor: .center) }
+            }
         }
     }
 
@@ -180,32 +181,29 @@ struct KeyboardHistory: View {
         let recent = recentIDs.compactMap { id in session.categories.first { $0.id == id && id != session.category } }
         let others = session.categories.filter { group in !recent.contains(group) }
         return ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 10) {
                 if !recent.isEmpty {
                     Text("最近使用").font(.caption).foregroundStyle(.secondary)
                     folderGrid(recent, filing: row)
                 }
                 folderGrid(others, filing: row)
-            }
+            }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
         }
     }
 
     private func folderGrid(_ categories: [ClipCategory], filing row: ClipRow) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 85), spacing: 4)], alignment: .leading, spacing: 4) {
-            ForEach(categories) { category in
-                Button {
-                    feedback()
-                    session.perform(.move(row.id, to: category.id))
-                    var recent = (try? JSONDecoder().decode([String].self, from: recentFiling)) ?? []
-                    recent.removeAll { $0 == category.id }; recent.insert(category.id, at: 0)
-                    if let data = try? JSONEncoder().encode(Array(recent.prefix(3))) { recentFiling = data }
-                    panel = .history
-                } label: {
-                    Text(verbatim: category.name).font(.system(size: categorySize)).multilineTextAlignment(.leading)
-                        .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(HistoryRowStyle()).disabled(category.id == session.category)
-                    .accessibilityIdentifier("folder-" + (category.id.isEmpty ? "ordinary" : category.id))
-            }
+        CategoryGrid(categories: categories) { category in
+            Button {
+                feedback()
+                session.perform(.move(row.id, to: category.id))
+                var recent = (try? JSONDecoder().decode([String].self, from: recentFiling)) ?? []
+                recent.removeAll { $0 == category.id }; recent.insert(category.id, at: 0)
+                if let data = try? JSONEncoder().encode(Array(recent.prefix(3))) { recentFiling = data }
+                panel = .history
+            } label: {
+                CategoryCard(category: category, selected: category.id == session.category)
+            }.buttonStyle(.plain).disabled(category.id == session.category)
+                .accessibilityIdentifier("folder-" + (category.id.isEmpty ? "ordinary" : category.id))
         }
     }
 

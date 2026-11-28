@@ -14,14 +14,12 @@ extension EnvironmentValues {
     @Published var appearanceID = UUID()
 }
 
-/// The same candidate measures its natural width in both presentations.
 struct CategoryButton: UIViewRepresentable {
+    enum Layout { case strip(height: CGFloat, maximumWidth: CGFloat), card }
     let category: ClipCategory
     let selected: Bool
-    let expanded: Bool
+    let layout: Layout
     let fontSize: CGFloat
-    let height: CGFloat
-    let maximumWidth: CGFloat
     let choose: () -> Void
     let manage: () -> Void
 
@@ -49,56 +47,77 @@ struct CategoryButton: UIViewRepresentable {
     }
     func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.owner = self
-        button.setTitle(category.name, for: .normal)
+        let isCard: Bool
+        switch layout { case .strip: isCard = false; case .card: isCard = true }
+        button.setTitle(isCard ? nil : category.name, for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
-        button.titleLabel?.numberOfLines = expanded ? 0 : 1
-        button.titleLabel?.lineBreakMode = expanded ? .byCharWrapping : .byTruncatingTail
-        button.titleLabel?.textAlignment = .center
+        button.titleLabel?.lineBreakMode = .byTruncatingTail
         button.setTitleColor(selected ? .label : .label.withAlphaComponent(0.88), for: .normal)
         button.accessibilityLabel = category.name
         button.accessibilityHint = "长按打开历史操作"
         button.accessibilityTraits = selected ? [.button, .selected] : .button
-        button.accessibilityIdentifier = (expanded ? "folder-" : "tab-") + (category.id.isEmpty ? "ordinary" : category.id)
+        button.accessibilityIdentifier = (isCard ? "folder-" : "tab-") + (category.id.isEmpty ? "ordinary" : category.id)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        guard case .strip(let height, let maximumWidth) = layout else {
+            return proposal.replacingUnspecifiedDimensions()
+        }
         let title = category.name as NSString
         let font = UIFont.systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
         let limit = max(1, min(maximumWidth, proposal.width ?? maximumWidth))
         let width = min(limit, max(44, ceil(title.size(withAttributes: attributes).width) + 18))
-        guard expanded else { return CGSize(width: width, height: height) }
-        let text = title.boundingRect(with: CGSize(width: max(1, width - 18), height: .greatestFiniteMagnitude),
-                                      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attributes, context: nil)
-        return CGSize(width: width, height: max(height, ceil(text.height) + 6))
+        return CGSize(width: width, height: height)
     }
 }
 
-struct CategoryFlow: Layout {
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
-        var frames: [CGRect] = []
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if x > 0, x + size.width > width + 0.01 {
-                y += rowHeight
-                x = 0
-                rowHeight = 0
+struct CategoryGrid<Cell: View>: View {
+    let categories: [ClipCategory]
+    @ViewBuilder var cell: (ClipCategory) -> Cell
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : 2
+        VStack(spacing: 10) {
+            ForEach(Array(stride(from: 0, to: categories.count, by: columns)), id: \.self) { start in
+                HStack(spacing: 10) {
+                    cell(categories[start]).frame(minWidth: 0, maxWidth: .infinity)
+                    if columns == 2 {
+                        if start + 1 < categories.count {
+                            cell(categories[start + 1]).frame(minWidth: 0, maxWidth: .infinity)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
+                        }
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
             }
-            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
-            x += size.width + 1
-            rowHeight = max(rowHeight, size.height)
         }
-        return (frames, y + rowHeight)
     }
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = max(1, proposal.width ?? subviews.first?.sizeThatFits(.unspecified).width ?? 1)
-        return CGSize(width: width, height: arrange(subviews, width: width).height)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, frame) in zip(subviews, arrange(subviews, width: max(1, bounds.width)).frames) {
-            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
-                       proposal: ProposedViewSize(frame.size))
+}
+
+struct CategoryCard: View {
+    let category: ClipCategory
+    let selected: Bool
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 19
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: category.name)
+                .font(.system(size: fontSize, weight: selected ? .medium : .regular))
+                .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if selected {
+                Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .systemBlue)).accessibilityHidden(true)
+            }
         }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 55, maxHeight: .infinity)
+        .background(.white.opacity(scheme == .dark ? (selected ? 0.17 : 0.09) : (selected ? 0.94 : 0.64)),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -137,13 +156,6 @@ struct HistoryRowButton: UIViewRepresentable {
     }
 }
 
-struct HistoryRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(.primary)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.08 : 0.015))
-            .contentShape(Rectangle())
-    }
-}
 
 struct SystemGlobe: UIViewRepresentable {
     let install: (UIButton) -> Void

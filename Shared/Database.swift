@@ -4,6 +4,11 @@ import SQLite3
 enum HistoryError: LocalizedError {
     case sharedContainer, database(Int32), unreadable, missing
 
+    var isContention: Bool {
+        guard case .database(let code) = self else { return false }
+        return code == SQLITE_BUSY || code == SQLITE_LOCKED
+    }
+
     var errorDescription: String? {
         switch self {
         case .sharedContainer: return "此安装未提供共享历史容器。"
@@ -34,7 +39,7 @@ final class Database {
     private let handle: OpaquePointer
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    init(url: URL, readOnly: Bool) throws {
+    init(url: URL, readOnly: Bool, busyTimeout: Int32 = 3_000) throws {
         var connection: OpaquePointer?
         let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
         let code = sqlite3_open_v2(url.path, &connection, flags | SQLITE_OPEN_FULLMUTEX, nil)
@@ -62,7 +67,7 @@ final class Database {
             sqlite3_result_int(result, found ? 1 : 0)
         }, nil, nil, nil)
         guard registration == SQLITE_OK else { throw HistoryError.database(registration) }
-        sqlite3_busy_timeout(connection, 3_000)
+        sqlite3_busy_timeout(connection, busyTimeout)
         try execute("PRAGMA foreign_keys = ON")
         if !readOnly {
             try execute("PRAGMA secure_delete = ON")
@@ -72,6 +77,19 @@ final class Database {
     }
 
     deinit { sqlite3_close(handle) }
+
+    // The keyboard's first frame must never wait for a writer or a long scan.
+    func withReadDeadline<T>(_ work: () throws -> T) throws -> T {
+        var deadline = DispatchTime.now().uptimeNanoseconds + 12_000_000
+        return try withUnsafeMutablePointer(to: &deadline) { pointer in
+            sqlite3_progress_handler(handle, 250, { context in
+                guard let context else { return 1 }
+                return DispatchTime.now().uptimeNanoseconds >= context.load(as: UInt64.self) ? 1 : 0
+            }, pointer)
+            defer { sqlite3_progress_handler(handle, 0, nil, nil) }
+            return try work()
+        }
+    }
 
     func query<T>(_ sql: String, _ values: [SQLValue] = [], map: (SQLRow) -> T) throws -> [T] {
         var statement: OpaquePointer?

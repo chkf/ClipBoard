@@ -37,7 +37,8 @@ The category strip SHALL use 20-point text at the standard text size, horizontal
 
 #### Scenario: Expand the category strip
 - **WHEN** the user taps the disclosure
-- **THEN** categories wrap onto additional lines, each name appears once, and the arrow points up in the same position
+- **THEN** each category appears once in two columns of rounded cards with side margins, the current category has a checkmark, and the arrow points up in the same position
+- **AND** long names wrap and accessibility text sizes use one column
 - **AND** selecting a category collapses the strip and shows the selected history
 
 #### Scenario: Switch back to saved history
@@ -45,6 +46,11 @@ The category strip SHALL use 20-point text at the standard text size, horizontal
 - **THEN** the last ordinary page stays visible while the keyboard reopens its store, and an early tap inserts the current stored text once
 - **AND** the first read after a cold start shows the actual categories and rows together, with the system switch available independently if storage is slow
 - **AND** a background transition or access change clears the retained presentation before another host or permission scope can use it
+
+#### Scenario: Reconnect while saved records are already visible
+- **WHEN** an incoming keyboard has presented readable ordinary history and its regular store connection is still opening or retries a busy database
+- **THEN** the category strip and saved records stay visible until the replacement page is ready
+- **AND** a background notification from a different extension context does not erase this page
 
 ### Requirement: Retain recently copied ordinary records
 

@@ -14,4 +14,8 @@ One SQLite connection serves a keyboard appearance. Old installations may first 
 
 ## Verification
 
+The expanded selector uses equal-width cards with 16-point side margins, 10-point gaps and continuous corners. The current category carries a blue checkmark. The filing picker shares this layout, and accessibility text sizes use a single column.
+
+On entry, keep the category strip mounted. A fresh controller can read twelve metadata previews and the categories in one read-only transaction in the keyboard's current container. This connection can skip a busy database and has a short SQLite execution deadline. The writable session revalidates the records, loads subsequent pages and handles pasteboard operations. Background notifications are scoped to the current extension context.
+
 Exercise upgrade and read-only behavior, deduplication, batch restore, repeated undo and dismissal. Compare the tagged package, exported screenshots and keyboard handoff against the existing iOS simulator checks.

@@ -38,3 +38,10 @@ Both simulator configurations inserted the short record twice at its trailing ed
 On both signing configurations, an older database opened read-only with a three-day window and the writable upgrade removed expired ordinary content. Pinned and filed entries survived, a new copy renewed the interval, and a later fifteen-day choice survived reopening. [Upgrade and boundary tests](https://github.com/chkf/ClipBoard/actions/runs/46134042916)
 
 Both published iPhoneOS packages matched their SHA-256 files and contained the Simplified Chinese keyboard extension. The local package carried the private-history flag and the shared-group package used its shared container. [Release verification run](https://github.com/chkf/ClipBoard/actions/runs/46152952556) · [Clipboard 1.4.0 downloads](https://github.com/chkf/ClipBoard/releases/tag/v1.4.0)
+
+## 6. Expanded cards and visible history during keyboard entry
+
+- [x] 6.1 Apply the approved inset, two-column card layout to category browsing and filing.
+- [x] 6.2 Keep visible ordinary records on screen through keyboard entry and store reconnection.
+- [ ] 6.3 Verify card geometry, delayed first reads and frame-by-frame switching on both iOS simulators, including a single-blank-frame negative control.
+- [ ] 6.4 Publish and verify both 1.4.1 iPhoneOS downloads.

@@ -10,7 +10,7 @@ iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard
 
 ## 键盘
 
-- 顶部分类按拼音候选词栏的大小排列。左右滑动浏览，点右侧箭头就地展开全部分类，点选后收起。主 App 的「分类管理」可新建、改名和删除分类。全能签本地版保存分类时，在键盘上点「应用分类更改」。
+- 左右滑动顶部分类栏，点右侧箭头可展开双列圆角卡片。蓝色勾表示当前分类，点选卡片即可回到该分类的历史。使用辅助功能大字号时卡片排成一列。主 App 的「分类管理」可新建、改名和删除分类。全能签本地版保存分类时，在键盘上点「应用分类更改」。
 - 历史占满分类栏下方。点整行可插入完整文字，点图片可取回原图。右滑置顶，左滑后点「归类」或「删除」。
 - 长按分类名可撤销本次键盘里的归类、置顶、删除或整批清空。选「清空普通记录」并确认后会移除「普通」中未置顶的记录。切走或收起键盘时结束本次撤销。
 - 使用系统地球切换输入法，按键音跟随 iOS 设置。[苹果的键盘切换接口](https://developer.apple.com/documentation/uikit/uiinputviewcontroller/handleinputmodelist%28from%3Awith%3A%29)
@@ -37,7 +37,7 @@ iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard
 ```sh
 xcodegen generate
 bash scripts/test-ios.sh
-bash scripts/package-ipa.sh 1.4.0
+bash scripts/package-ipa.sh 1.4.1
 ```
 
 真机 IPA 和 SHA-256 校验文件位于 `build/release/`。GitHub Actions 会在无共享组和有共享组的模拟器上测试真实键盘、主 App 和独立宿主，验证两个包中主 App 与扩展的签名。从 main 手动运行 iOS 工作流并勾选 publish 即可在检查通过后发布。
