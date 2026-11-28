@@ -15,11 +15,7 @@ struct KeyboardHistory: View {
     @AppStorage(KeyboardPresentation.hapticsPreference) private var hapticsEnabled = true
     @Environment(\.keyboardFeedback) private var feedback
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title3) private var categorySize: CGFloat = 20
-    private var cardColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
-    }
 
     var body: some View {
         GeometryReader { bounds in
@@ -122,18 +118,16 @@ struct KeyboardHistory: View {
     private var expandedCategories: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVGrid(columns: cardColumns, spacing: 10) {
-                    ForEach(session.categories) { group in
-                        let selected = session.category == group.id
-                        CategoryCard(category: group, selected: selected)
-                            .accessibilityHidden(true)
-                            .overlay {
-                                CategoryButton(category: group, selected: selected, layout: .card, fontSize: categorySize,
-                                               choose: { feedback(); browse(group) },
-                                               manage: { feedback(); panel = .actions })
-                            }.id(group.id)
-                    }
-                }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
+                CategoryGrid(categories: session.categories) { group in
+                    let selected = session.category == group.id
+                    CategoryCard(category: group, selected: selected)
+                        .accessibilityHidden(true)
+                        .overlay {
+                            CategoryButton(category: group, selected: selected, layout: .card, fontSize: categorySize,
+                                           choose: { feedback(); browse(group) },
+                                           manage: { feedback(); panel = .actions })
+                        }.id(group.id)
+                }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
             }.onAppear {
                 if session.category != ClipCategory.ordinary.id { scroll.scrollTo(session.category, anchor: .center) }
             }
@@ -193,25 +187,23 @@ struct KeyboardHistory: View {
                     folderGrid(recent, filing: row)
                 }
                 folderGrid(others, filing: row)
-            }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
+            }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
         }
     }
 
     private func folderGrid(_ categories: [ClipCategory], filing row: ClipRow) -> some View {
-        LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 10) {
-            ForEach(categories) { category in
-                Button {
-                    feedback()
-                    session.perform(.move(row.id, to: category.id))
-                    var recent = (try? JSONDecoder().decode([String].self, from: recentFiling)) ?? []
-                    recent.removeAll { $0 == category.id }; recent.insert(category.id, at: 0)
-                    if let data = try? JSONEncoder().encode(Array(recent.prefix(3))) { recentFiling = data }
-                    panel = .history
-                } label: {
-                    CategoryCard(category: category, selected: category.id == session.category)
-                }.buttonStyle(.plain).disabled(category.id == session.category)
-                    .accessibilityIdentifier("folder-" + (category.id.isEmpty ? "ordinary" : category.id))
-            }
+        CategoryGrid(categories: categories) { category in
+            Button {
+                feedback()
+                session.perform(.move(row.id, to: category.id))
+                var recent = (try? JSONDecoder().decode([String].self, from: recentFiling)) ?? []
+                recent.removeAll { $0 == category.id }; recent.insert(category.id, at: 0)
+                if let data = try? JSONEncoder().encode(Array(recent.prefix(3))) { recentFiling = data }
+                panel = .history
+            } label: {
+                CategoryCard(category: category, selected: category.id == session.category)
+            }.buttonStyle(.plain).disabled(category.id == session.category)
+                .accessibilityIdentifier("folder-" + (category.id.isEmpty ? "ordinary" : category.id))
         }
     }
 

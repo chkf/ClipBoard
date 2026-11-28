@@ -94,6 +94,8 @@ def appearance(directory):
 
 
 class NativeKeys:
+    shifts = sorted(range(-48, 49), key=abs)
+
     def __init__(self, directory, surface):
         rect = json.loads(attachment(directory, "NativeMotionGeometry").read_text(encoding="utf-8"))
         self.rgb = image(attachment(directory, "NativeMotionReference"), surface.width, surface.height)
@@ -103,8 +105,9 @@ class NativeKeys:
             self.keys.append(Glyph(self.rgb[::3], surface.width, (round(x+w/2)-11, round(y+h/2)-12, 22, 24)))
 
     def visible(self, gray):
-        return any(all(key.score(gray, shift) >= .54 for key in self.keys) for shift in range(-10, 11))
-
+        # UIKit can collapse its suggestion bar before handing off the field.
+        # Both native letters must move together. Clipboard has its own tighter check.
+        return any(all(key.score(gray, shift) >= .54 for key in self.keys) for shift in self.shifts)
 
 class Handoff:
     shifts = sorted(range(-10, 11), key=abs)
@@ -114,6 +117,7 @@ class Handoff:
         self.first = None
         self.offsets = []
         self.native_frames = 0
+        self.last_native = None
 
     def observe(self, frame, number):
         surface = self.surface
@@ -130,6 +134,7 @@ class Handoff:
             raise ValueError(f"Clipboard disappeared after it was visible on frame {number}")
         elif self.native.visible(gray):
             self.native_frames += 1
+            self.last_native = number
         else:
             # A moving system keyboard still has keycaps or letters. A plain input
             # view between the two keyboards cannot count as a native frame.
@@ -194,10 +199,12 @@ def motion(directory, video, preview):
     frames = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", video]))["frames"]
     first_time = float(frames[track.first]["best_effort_timestamp_time"])
+    native_time = float(frames[track.last_native]["best_effort_timestamp_time"])
     # Expand held native frames before trimming a variable-rate simctl recording.
-    start = max(0, first_time - .45)
+    start = max(0, min(first_time - .5, native_time - .2))
+    duration = first_time - start + 3
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-an", "-vf",
-        f"fps=30,trim=start={start},setpts=PTS-STARTPTS,scale=480:-2", "-t", "3.5", "-c:v", "libx264",
+        f"fps=30,trim=start={start},setpts=PTS-STARTPTS,scale=480:-2", "-t", str(duration), "-c:v", "libx264",
         "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", preview], check=True)
     inspect_recording(preview, surface, native)
 

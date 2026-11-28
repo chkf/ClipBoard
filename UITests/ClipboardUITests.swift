@@ -542,6 +542,7 @@ final class ClipboardUITests: XCTestCase {
         XCTAssertEqual(choices.count, 1)
         XCTAssertGreaterThan(choice.frame.midY, fixture.buttons["folder-ordinary"].frame.midY + 20)
         XCTAssertGreaterThan(choice.frame.height, fixture.buttons["folder-ordinary"].frame.height + 4)
+        XCTAssertEqual(choice.frame.height, fixture.buttons["folder-frequent"].frame.height, accuracy: 1)
         XCTAssertEqual(arrow.frame, collapsedFrame)
         screenshot("ClipboardWrappedCategories", in: fixture)
         tapKeyboard(choice, in: fixture)
@@ -584,7 +585,8 @@ final class ClipboardUITests: XCTestCase {
             numbers.tap()
             XCTAssertTrue(one.waitForExistence(timeout: 8), native.debugDescription)
             one.tap()
-            XCTAssertEqual(input.value as? String, "1", fixture.debugDescription)
+            let insertedDigit = fixture.textViews.matching(identifier: "input").matching(NSPredicate(format: "value == '1'")).firstMatch
+            XCTAssertTrue(insertedDigit.waitForExistence(timeout: 6), fixture.debugDescription)
             screenshot("InstalledSystemKeyboard", in: fixture)
             let emoji = native.buttons.matching(NSPredicate(format: "identifier == 'emoji' OR label IN[c] %@", ["Emoji","表情符号"])).firstMatch
             XCTAssertTrue(emoji.waitForExistence(timeout: 5), native.debugDescription)

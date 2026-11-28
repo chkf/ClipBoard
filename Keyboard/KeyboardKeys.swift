@@ -71,6 +71,30 @@ struct CategoryButton: UIViewRepresentable {
     }
 }
 
+struct CategoryGrid<Cell: View>: View {
+    let categories: [ClipCategory]
+    @ViewBuilder var cell: (ClipCategory) -> Cell
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : 2
+        VStack(spacing: 10) {
+            ForEach(Array(stride(from: 0, to: categories.count, by: columns)), id: \.self) { start in
+                HStack(spacing: 10) {
+                    cell(categories[start]).frame(minWidth: 0, maxWidth: .infinity)
+                    if columns == 2 {
+                        if start + 1 < categories.count {
+                            cell(categories[start + 1]).frame(minWidth: 0, maxWidth: .infinity)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
+                        }
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct CategoryCard: View {
     let category: ClipCategory
     let selected: Bool
@@ -90,7 +114,7 @@ struct CategoryCard: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 55)
+        .frame(maxWidth: .infinity, minHeight: 55, maxHeight: .infinity)
         .background(.white.opacity(scheme == .dark ? (selected ? 0.17 : 0.09) : (selected ? 0.94 : 0.64)),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
