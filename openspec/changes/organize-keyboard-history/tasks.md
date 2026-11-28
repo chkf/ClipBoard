@@ -30,7 +30,11 @@ Both published IPA files matched their SHA-256 checksums and contained the Simpl
 
 - [x] 5.1 Apply the approved category typography, fixed chevron, wrapped selection and borderless full-width history. Move clear and undo to a category hold and preserve the system switch.
 - [x] 5.2 Exercise the new surface, its gestures and its visible switch on both simulator configurations.
-- [ ] 5.3 Publish and verify both 1.4.0 IPA downloads.
-- [ ] 5.4 Verify rolling 72-hour retention, expiry at the boundary, renewed copies, protected records and persistence of the retention selection.
+- [x] 5.3 Publish and verify both 1.4.0 IPA downloads.
+- [x] 5.4 Verify rolling 72-hour retention, expiry at the boundary, renewed copies, protected records and persistence of the retention selection.
 
 Both simulator configurations inserted the short record twice at its trailing edge. The candidate strip and first history record stayed visible throughout both measured keyboard handoffs. [Simulator evidence](https://github.com/chkf/ClipBoard/actions/runs/46131177866)
+
+On both signing configurations, an older database opened read-only with a three-day window and the writable upgrade removed expired ordinary content. Pinned and filed entries survived, a new copy renewed the interval, and a later fifteen-day choice survived reopening. [Upgrade and boundary tests](https://github.com/chkf/ClipBoard/actions/runs/46134042916)
+
+Both published iPhoneOS packages matched their SHA-256 files and contained the Simplified Chinese keyboard extension. The local package carried the private-history flag and the shared-group package used its shared container. [Release verification run](https://github.com/chkf/ClipBoard/actions/runs/46152952556) · [Clipboard 1.4.0 downloads](https://github.com/chkf/ClipBoard/releases/tag/v1.4.0)
