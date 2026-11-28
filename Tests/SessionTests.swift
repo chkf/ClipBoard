@@ -97,9 +97,14 @@ final class SessionTests: XCTestCase {
         let pages = session.$rows.sink { visiblePages.append($0.map(\.preview)) }
         let states = session.$entryPhase.sink { phases.append($0) }
         defer { pages.cancel(); states.cancel() }
+        let first = try XCTUnwrap(session.rows.first)
+        var inserts: [String] = []
+        let tap = Task { await session.selectInKeyboard(first, insert: { inserts.append($0) }, advance: { XCTFail() }) }
         try await eventually { attempts == 2 }
         XCTAssertFalse(session.loaded)
         writerGate.continuation.finish()
+        await tap.value
+        XCTAssertEqual(inserts, ["置顶"])
         try await eventually { session.loaded }
         XCTAssertTrue(visiblePages.allSatisfy { $0 == expected })
         XCTAssertTrue(phases.allSatisfy { $0 == .history })

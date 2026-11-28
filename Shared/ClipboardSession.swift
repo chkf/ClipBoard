@@ -100,7 +100,13 @@ final class ClipboardSession: ObservableObject {
         }
         let initial = Task { [weak self] in
             guard let self else { return }
-            await self.tick(generation)
+            while !Task.isCancelled {
+                await self.tick(generation)
+                // A visible preview can receive a tap while the writer is busy.
+                // Keep that tap attached to this appearance's first usable read.
+                guard self.generation == generation, self.active, !self.loaded, self.entryPhase == .history else { return }
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
         }
         firstRead = initial
         monitor = Task { [weak self] in
