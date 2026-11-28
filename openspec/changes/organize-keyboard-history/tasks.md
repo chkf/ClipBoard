@@ -43,5 +43,9 @@ Both published iPhoneOS packages matched their SHA-256 files and contained the S
 
 - [x] 6.1 Apply the approved inset, two-column card layout to category browsing and filing.
 - [x] 6.2 Keep visible ordinary records on screen through keyboard entry and store reconnection.
-- [ ] 6.3 Verify card geometry, delayed first reads and frame-by-frame switching on both iOS simulators, including a single-blank-frame negative control.
-- [ ] 6.4 Publish and verify both 1.4.1 iPhoneOS downloads.
+- [x] 6.3 Verify card geometry, delayed first reads and frame-by-frame switching on both iOS simulators, including a single-blank-frame negative control.
+- [x] 6.4 Publish and verify both 1.4.1 iPhoneOS downloads.
+
+The disclosure, category and two record labels stayed visible on all 100 incoming frames on iPhone 17 and all 115 on iPhone 17 Pro Max. The detector caught a single blank frame inserted before or after the first complete page in the reference sequences. UI tests checked the card margins, paired heights with a wrapped name, and navigation back to the selected records. A delayed database reopen preserved the stored page and inserted an early tap once. [Simulator recordings and test results](https://github.com/chkf/ClipBoard/actions/runs/46170541475)
+
+The release run recorded another 135 incoming frames in light mode and 137 in dark mode with both records continuously visible. Both public IPA downloads matched their SHA-256 files and contained the iPhoneOS keyboard extension in build 69. The local package had the private-container flag. [Release checks](https://github.com/chkf/ClipBoard/actions/runs/46174124304) · [Clipboard 1.4.1](https://github.com/chkf/ClipBoard/releases/tag/v1.4.1)
