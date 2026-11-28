@@ -14,7 +14,8 @@ private final class HistoryInputView: UIInputView, UIInputViewAudioFeedback {
 }
 
 final class KeyboardViewController: UIInputViewController {
-    private lazy var session = ClipboardSession(keyboardAccess: { [weak self] in self?.hasFullAccess ?? false })
+    private lazy var session = ClipboardSession(keyboardAccess: { [weak self] in self?.hasFullAccess ?? false },
+                                                openingPage: { try HistoryStore.openingPage() })
     private let presentation = KeyboardPresentation()
     private let surface = UIView()
     private lazy var keyImpact = UIImpactFeedbackGenerator(style: .light, view: view)
@@ -67,6 +68,9 @@ final class KeyboardViewController: UIInputViewController {
         let host = UIHostingController(rootView: keyboard.environment(\.keyboardFeedback, { [weak self] in
             self?.playKeyFeedback()
         }))
+        // The input view already bounds the content. Its own keyboard transition
+        // must not shrink the SwiftUI safe area a second time.
+        host.safeAreaRegions = []
         addChild(host)
         host.view.backgroundColor = .clear
         host.view.clipsToBounds = true
@@ -92,10 +96,10 @@ final class KeyboardViewController: UIInputViewController {
         registerForTraitChanges([UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) {
             (controller: KeyboardViewController, _: UITraitCollection) in controller.updateHeight()
         }
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(hostBackground), name: .NSExtensionHostDidEnterBackground, object: nil)
-        center.addObserver(self, selector: #selector(hostInactive), name: .NSExtensionHostWillResignActive, object: nil)
-        center.addObserver(self, selector: #selector(hostActive), name: .NSExtensionHostDidBecomeActive, object: nil)
+        let events: [Notification.Name] = [.NSExtensionHostDidEnterBackground, .NSExtensionHostWillResignActive, .NSExtensionHostDidBecomeActive]
+        for event in events {
+            NotificationCenter.default.addObserver(self, selector: #selector(hostStateChanged(_:)), name: event, object: nil)
+        }
     }
 
     private func applyCategory(_ request: CategoryRequest) {
@@ -163,6 +167,7 @@ final class KeyboardViewController: UIInputViewController {
         visible = true
         updateHeight()
         hostActive()
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -198,7 +203,7 @@ final class KeyboardViewController: UIInputViewController {
         super.didReceiveMemoryWarning()
         if !visible { session.stop() }
     }
-    @objc private func hostActive() {
+    private func hostActive() {
         guard visible else { return }
         let proxy = textDocumentProxy
         let type: UITextContentType? = proxy.textContentType ?? nil
@@ -212,6 +217,17 @@ final class KeyboardViewController: UIInputViewController {
         updateTraits()
         session.start(fullAccess: hasFullAccess, captureEnabled: !settings && !commandField)
     }
-    @objc private func hostInactive() { session.active = false }
-    @objc private func hostBackground() { session.stop(); presentation.appearanceID = UUID() }
+    @objc private func hostStateChanged(_ notification: Notification) {
+        // Two remote controllers may briefly coexist. A departing host's
+        // notification must never clear the incoming host's visible history.
+        if let sender = notification.object as? NSExtensionContext, let current = extensionContext, sender !== current { return }
+        switch notification.name {
+        case .NSExtensionHostDidEnterBackground:
+            session.stop()
+            presentation.appearanceID = UUID()
+        case .NSExtensionHostWillResignActive: session.active = false
+        case .NSExtensionHostDidBecomeActive: hostActive()
+        default: break
+        }
+    }
 }

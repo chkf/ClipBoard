@@ -1,3 +1,5 @@
+import Combine
+import SQLite3
 import UIKit
 import XCTest
 
@@ -59,6 +61,53 @@ final class SessionTests: XCTestCase {
         secondGate.continuation.finish()
         await abandoned.value
         XCTAssertTrue(session.rows.isEmpty)
+    }
+
+    func testNewControllerShowsItsStoredFirstFrameThroughBusyAndDelayedReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try HistoryStore(directory: directory)
+        let now = Date(), old = now.addingTimeInterval(-4 * 86_400)
+        for (index, value) in ["过期", "归档", "置顶", "第一条", "第二条"].enumerated() {
+            let previous = try await store.state().event
+            try await store.observe(.text(value), stamp: .init(boot: 1, count: index + 1), replacing: previous,
+                                    now: index < 3 ? old : now.addingTimeInterval(Double(index - 5)))
+        }
+        let all = try await store.page()
+        let filed = try XCTUnwrap(all.first { $0.preview == "归档" })
+        let pinned = try XCTUnwrap(all.first { $0.preview == "置顶" })
+        try await store.organize(.move(filed.id, to: "work"))
+        try await store.organize(.pin(pinned.id, true))
+        let expected = ["置顶", "第二条", "第一条"]
+        let writerGate = AsyncStream<Void>.makeStream()
+        var attempts = 0
+        let session = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in
+            attempts += 1
+            if attempts == 1 { throw HistoryError.database(SQLITE_BUSY) }
+            for await _ in writerGate.stream {}
+            return store
+        })
+        defer { writerGate.continuation.finish(); session.stop(); try? FileManager.default.removeItem(at: directory) }
+
+        session.start(fullAccess: true, captureEnabled: false)
+        XCTAssertEqual(session.rows.map(\.preview), expected)
+        XCTAssertEqual(session.categories.map(\.name), ["普通", "工作", "常用"])
+        XCTAssertEqual(session.entryPhase, .history)
+        XCTAssertFalse(session.loaded)
+        var visiblePages = [[String]](), phases = [KeyboardEntryPhase]()
+        let pages = session.$rows.sink { visiblePages.append($0.map(\.preview)) }
+        let states = session.$entryPhase.sink { phases.append($0) }
+        defer { pages.cancel(); states.cancel() }
+        try await eventually { attempts == 2 }
+        XCTAssertFalse(session.loaded)
+        writerGate.continuation.finish()
+        try await eventually { session.loaded }
+        XCTAssertTrue(visiblePages.allSatisfy { $0 == expected })
+        XCTAssertTrue(phases.allSatisfy { $0 == .history })
+        session.stop()
+        XCTAssertTrue(session.rows.isEmpty)
+        try await store.delete(pinned.id)
+        session.start(fullAccess: true, captureEnabled: false)
+        XCTAssertEqual(session.rows.map(\.preview), ["第二条", "第一条"])
     }
 
     func testSwitchDropsFiledOrRevokedPreviewAndWaitsForTheActualCategoryPage() async throws {

@@ -302,10 +302,13 @@ final class ClipboardUITests: XCTestCase {
     func testSystemKeyboardSwitchKeepsFrameSteady() async throws {
         enableKeyboard()
         fixture.launch()
-        copyInFixture("second")
+        copyInFixture("text")
         fixture.textViews["input"].tap()
+        let earlier = historyKey(text, in: fixture)
+        selectClipboard(in: fixture, expecting: earlier)
+        copyInFixture("second")
         let short = historyKey("短句", in: fixture)
-        selectClipboard(in: fixture, expecting: short)
+        XCTAssertTrue(waitFor(short))
         fixture.terminate()
         fixture.launchArguments = ["-MeasureKeyboardSwitch"]
         fixture.launch()
@@ -313,6 +316,10 @@ final class ClipboardUITests: XCTestCase {
         let englishKey = fixture.keyboards.keys.matching(NSPredicate(format: "label ==[c] 'q'")).firstMatch
         XCTAssertTrue(englishKey.waitForExistence(timeout: 8), fixture.debugDescription)
         fixture.buttons["Track keyboard"].tap()
+        screenshot("NativeMotionReference", in: fixture)
+        let p = fixture.keyboards.keys.matching(NSPredicate(format: "label ==[c] 'p'")).firstMatch
+        attachGeometry("NativeMotionGeometry", in: fixture, fields: ["q": englishKey.frame, "p": p.frame],
+                       panelTop: fixture.keyboards.firstMatch.frame.minY)
         selectClipboard(in: fixture, expecting: short)
         let probe = fixture.descendants(matching: .any).matching(identifier: "keyboardTravel").firstMatch
         let samples = (probe.value as? String ?? "").split(separator: ",").compactMap { Double($0) }
@@ -330,7 +337,7 @@ final class ClipboardUITests: XCTestCase {
         screenshot("ClipboardMotionReference", in: fixture)
         attachGeometry("ClipboardMotionGeometry", in: fixture, fields: [
             "category": fixture.buttons["tab-ordinary"].frame, "arrow": fixture.buttons["expandCategories"].frame,
-            "row": short.frame
+            "row": short.frame, "secondRow": earlier.frame
         ], panelTop: CGFloat(samples[2]))
         fixture.buttons["Finish measurement"].tap()
     }
@@ -400,6 +407,17 @@ final class ClipboardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["folder-work"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(expand.frame, arrow)
         XCTAssertFalse(app.buttons["tab-work"].exists)
+        let ordinary = app.buttons["folder-ordinary"], work = app.buttons["folder-work"]
+        let nextRow = app.buttons["folder-frequent"]
+        XCTAssertTrue(ordinary.isSelected)
+        XCTAssertFalse(work.isSelected)
+        XCTAssertEqual(ordinary.frame.minX, 16, accuracy: 1)
+        XCTAssertEqual(app.frame.width - work.frame.maxX, 16, accuracy: 1)
+        XCTAssertEqual(ordinary.frame.width, work.frame.width, accuracy: 1)
+        XCTAssertEqual(work.frame.minX - ordinary.frame.maxX, 10, accuracy: 1)
+        XCTAssertEqual(work.frame.minY, ordinary.frame.minY, accuracy: 1)
+        XCTAssertEqual(nextRow.frame.minY - ordinary.frame.maxY, 10, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(ordinary.frame.height, 54)
         screenshot("ClipboardExpandedCategories", in: app)
         tapKeyboard(app.buttons["folder-ordinary"], in: app)
         XCTAssertTrue(trialKey.waitForExistence(timeout: 5))
@@ -523,6 +541,7 @@ final class ClipboardUITests: XCTestCase {
         XCTAssertTrue(choice.waitForExistence(timeout: 8), fixture.debugDescription)
         XCTAssertEqual(choices.count, 1)
         XCTAssertGreaterThan(choice.frame.midY, fixture.buttons["folder-ordinary"].frame.midY + 20)
+        XCTAssertGreaterThan(choice.frame.height, fixture.buttons["folder-ordinary"].frame.height + 4)
         XCTAssertEqual(arrow.frame, collapsedFrame)
         screenshot("ClipboardWrappedCategories", in: fixture)
         tapKeyboard(choice, in: fixture)

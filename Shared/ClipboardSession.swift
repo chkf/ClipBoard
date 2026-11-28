@@ -21,6 +21,7 @@ final class ClipboardSession: ObservableObject {
     @Published private(set) var ordinaryCount = 0
     private(set) var store: HistoryStore?
     private let keyboardAccess: (() -> Bool)?
+    private let openingPage: (() throws -> HistoryStore.OpeningPage)?
     private let open: (Bool) async throws -> HistoryStore
     private var monitor: Task<Void, Never>?
     private var firstRead: Task<Void, Never>?
@@ -43,8 +44,10 @@ final class ClipboardSession: ObservableObject {
     var active = true
 
     init(keyboardAccess: (() -> Bool)? = nil,
+         openingPage: (() throws -> HistoryStore.OpeningPage)? = nil,
          open: @escaping (Bool) async throws -> HistoryStore = { try await HistoryStore.shared(readOnly: $0) }) {
         self.keyboardAccess = keyboardAccess
+        self.openingPage = openingPage
         self.open = open
     }
 
@@ -55,13 +58,21 @@ final class ClipboardSession: ObservableObject {
             if resuming { verifiedStamp = nil }
             return
         }
-        let cutoff = settings.cutoff(at: Date())
         let reuse = entryPhase == .history && category == ClipCategory.ordinary.id &&
-            self.fullAccess == fullAccess && self.captureEnabled == captureEnabled &&
-            rows.prefix(60).allSatisfy { $0.isPinned || $0.updated > cutoff }
+            self.fullAccess == fullAccess && self.captureEnabled == captureEnabled
         suspendForSwitch()
         if reuse {
-            if rows.count > 60 { rows = Array(rows.prefix(60)) }
+            let cutoff = settings.cutoff(at: Date())
+            let retained = rows.prefix(60).filter { $0.isPinned || $0.updated > cutoff }
+            if rows != retained { rows = retained }
+        } else if let openingPage, let page = try? openingPage() {
+            settings = page.settings
+            categories = page.categories
+            rows = page.rows
+            category = ClipCategory.ordinary.id
+            ordinaryCount = 0
+            lastPrune = .distantPast
+            entryPhase = .history
         } else {
             clearPresentation()
         }
@@ -231,6 +242,7 @@ final class ClipboardSession: ObservableObject {
             }
         } catch {
             guard generation == cycle, active else { return }
+            if entryPhase == .history, let error = error as? HistoryError, error.isContention { return }
             if !loaded {
                 clearPresentation()
                 entryPhase = .unavailable

@@ -4,7 +4,7 @@ Clipboard users need to find saved items by category and recover accidental chan
 
 ## What Changes
 
-- Give the keyboard surface to a Pinyin-style category strip and full-width history rows. The disclosure expands the same categories inside the keyboard.
+- Give the keyboard surface to a Pinyin-style category strip and full-width history rows. The disclosure opens inset, two-column category cards. Keep saved history visible through the input-mode handoff.
 - Keep swipe actions, keyboard feedback and the iOS input-mode switch. A hold on a category exposes session undo and the ordinary-history clear command.
 - Apply a rolling three-day window to ordinary unpinned history on new installations and on the first upgrade. Preserve subsequent retention choices.
 

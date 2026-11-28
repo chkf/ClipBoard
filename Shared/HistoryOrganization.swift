@@ -39,6 +39,10 @@ extension HistoryStore {
     }
 
     func categories() throws -> [ClipCategory] {
+        try Self.readCategories(db, supportsCategories: supportsCategories)
+    }
+
+    static func readCategories(_ db: Database, supportsCategories: Bool) throws -> [ClipCategory] {
         guard supportsCategories else { return [.ordinary] }
         return [.ordinary] + (try db.query("SELECT id,name FROM categories ORDER BY rowid") {
             ClipCategory(id: $0.text(0), name: $0.text(1))
