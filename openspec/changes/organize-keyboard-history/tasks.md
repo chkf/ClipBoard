@@ -54,4 +54,6 @@ The release run recorded another 135 incoming frames in light mode and 137 in da
 
 - [x] 7.1 Open on 全部 and show each retained record once across cold entry, warm entry and pagination. Preserve filing, undo and the unfiled retention window.
 - [x] 7.2 Treat an empty or pending representation as idle. Keep saved rows, clear stale capture errors and retry the same copy when it becomes readable.
-- [ ] 7.3 Verify the new behaviors in the shared and independent keyboard configurations, then publish and check both iPhoneOS downloads.
+- [x] 7.3 Verify the new behaviors in the shared and independent keyboard configurations, then publish and check both iPhoneOS downloads.
+
+The shared and private simulator suites verified cross-folder browsing, paging, a legacy same-name folder and preservation of history after a different app cleared the system clipboard. The release recordings retained the category and both record labels on all 98 incoming frames on iPhone 17 and 118 on iPhone 17 Pro Max. Both public build 74 IPA downloads matched their SHA-256 files and contained the iPhoneOS keyboard extension. [Release checks](https://github.com/chkf/ClipBoard/actions/runs/46353590235) · [Clipboard 1.4.2](https://github.com/chkf/ClipBoard/releases/tag/v1.4.2)
