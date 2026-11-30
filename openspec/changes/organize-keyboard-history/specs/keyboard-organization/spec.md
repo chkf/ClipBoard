@@ -2,12 +2,18 @@
 
 ### Requirement: Browse and file keyboard records
 
-The keyboard SHALL open to ordinary history and present all categories in a scrollable strip. A fixed disclosure button SHALL expand a vertically scrollable list inside the keyboard. Filing SHALL require an explicit destination.
+The keyboard SHALL open to the aggregate tab labeled 全部 in Chinese and present all categories in a scrollable strip. The aggregate SHALL include each retained record once, including filed and pinned items. A fixed disclosure button SHALL expand a vertically scrollable list inside the keyboard. Filing SHALL require an explicit destination.
 
 #### Scenario: File one record
 - **WHEN** the user swipes a row left
 - **THEN** the actions appear in physical order File, Delete, and tapping File followed by a category moves only that row
 - **AND** the source category stays selected
+- **AND** the record remains available in 全部 and in its chosen folder, with an option to remove its filing
+
+#### Scenario: Empty system clipboard
+- **WHEN** the system clipboard is empty or its item has no supported representation available yet
+- **THEN** the keyboard continues to show saved records, or 暂无历史记录 when the history is empty and capture is enabled
+- **AND** it leaves the last copy event intact so a representation published later can still be captured
 
 #### Scenario: Older installation
 - **WHEN** a user upgrades
@@ -42,13 +48,13 @@ The category strip SHALL use 20-point text at the standard text size, horizontal
 - **AND** selecting a category collapses the strip and shows the selected history
 
 #### Scenario: Switch back to saved history
-- **WHEN** the user switches away and back to ordinary history in the same foreground app with the same access
-- **THEN** the last ordinary page stays visible while the keyboard reopens its store, and an early tap inserts the current stored text once
+- **WHEN** the user switches away and back to 全部 in the same foreground app with the same access
+- **THEN** the last aggregate page stays visible while the keyboard reopens its store, and an early tap inserts the current stored text once
 - **AND** the first read after a cold start shows the actual categories and rows together, with the system switch available independently if storage is slow
 - **AND** a background transition or access change clears the retained presentation before another host or permission scope can use it
 
 #### Scenario: Reconnect while saved records are already visible
-- **WHEN** an incoming keyboard has presented readable ordinary history and its regular store connection is still opening or retries a busy database
+- **WHEN** an incoming keyboard has presented the aggregate page and its regular store connection is still opening or retries a busy database
 - **THEN** the category strip and saved records stay visible until the replacement page is ready
 - **AND** a background notification from a different extension context does not erase this page
 

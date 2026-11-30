@@ -37,6 +37,14 @@ struct FixtureApp: App {
                 Button("Check clipboard image") {
                     copyStatus = UIPasteboard.general.hasImages ? "Image still on clipboard" : "Image missing"
                 }
+                if ProcessInfo.processInfo.arguments.contains("-TestEmptyPasteboard") {
+                    Button("Clear system clipboard") {
+                        let board = UIPasteboard.general
+                        let before = board.changeCount
+                        board.items = []
+                        confirmWrite("Clipboard cleared", after: before) { board.numberOfItems == 0 }
+                    }
+                }
                 Text(verbatim: copyStatus).accessibilityIdentifier("copyStatus")
                 if ProcessInfo.processInfo.arguments.contains("-MeasureKeyboardSwitch") {
                     Button(measure ? "Finish measurement" : "Track keyboard") { measure.toggle() }

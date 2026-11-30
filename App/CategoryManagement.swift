@@ -27,7 +27,7 @@ private final class CategorySettings: ObservableObject {
             let connection = try HistoryStore(directory: container.appendingPathComponent("History", isDirectory: true))
             let groups = try await connection.categories()
             shared = connection
-            saved.groups = groups.filter { $0 != .ordinary }
+            saved.groups = groups.filter { $0.id != ClipCategory.all.id }
             persist()
         } catch { self.error = error.localizedDescription }
     }
@@ -35,7 +35,7 @@ private final class CategorySettings: ObservableObject {
         let name = category.name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         if operation != .remove {
             guard !name.isEmpty else { throw CategoryError.emptyName }
-            guard name != ClipCategory.ordinary.name, !groups.contains(where: { $0.id != category.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            guard name != ClipCategory.all.name, !groups.contains(where: { $0.id != category.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
                 throw CategoryError.duplicateName
             }
         }
@@ -86,10 +86,10 @@ struct CategoryManagement: View {
                 Button("继续保存分类更改") { edit(pending.category, pending.operation); transfer = pending }
             }
             if let message = catalog.error { Text(verbatim: message).foregroundStyle(.secondary) }
-            Text("普通").foregroundStyle(.secondary)
+            Text(verbatim: ClipCategory.all.name).foregroundStyle(.secondary)
             ForEach(catalog.groups) { group in
                 Button { edit(group, .rename) } label: {
-                    Text(verbatim: group.name).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: group.displayName).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
                 }.accessibilityIdentifier("manage-" + group.id)
                 .swipeActions {
                     Button("删除", role: .destructive) { edit(group, .remove) }
@@ -119,7 +119,7 @@ struct CategoryManagement: View {
                     } else {
                         Form {
                             if item.operation == .remove {
-                                Text("删除「\(item.category.name)」后，其中的记录会移回「普通」。")
+                                Text("删除「\(item.category.displayName)」后，未置顶的记录将按历史保留期限清理。")
                             } else {
                                 TextField("分类名称", text: $name).accessibilityIdentifier("categoryName")
                             }

@@ -271,7 +271,7 @@ final class ClipboardUITests: XCTestCase {
         add(attachment)
     }
 
-    private func openActions(in owner: XCUIApplication, category: String = "ordinary") {
+    private func openActions(in owner: XCUIApplication, category: String = "all") {
         let tab = owner.buttons["tab-" + category]
         XCTAssertTrue(tab.waitForExistence(timeout: 5), owner.debugDescription)
         // The remote input view may report extension-local coordinates after a host change.
@@ -336,7 +336,7 @@ final class ClipboardUITests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         screenshot("ClipboardMotionReference", in: fixture)
         attachGeometry("ClipboardMotionGeometry", in: fixture, fields: [
-            "category": fixture.buttons["tab-ordinary"].frame, "arrow": fixture.buttons["expandCategories"].frame,
+            "category": fixture.buttons["tab-all"].frame, "arrow": fixture.buttons["expandCategories"].frame,
             "row": short.frame, "secondRow": earlier.frame
         ], panelTop: CGFloat(samples[2]))
         fixture.buttons["Finish measurement"].tap()
@@ -407,24 +407,26 @@ final class ClipboardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["folder-work"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(expand.frame, arrow)
         XCTAssertFalse(app.buttons["tab-work"].exists)
-        let ordinary = app.buttons["folder-ordinary"], work = app.buttons["folder-work"]
+        let all = app.buttons["folder-all"], work = app.buttons["folder-work"]
         let nextRow = app.buttons["folder-frequent"]
-        XCTAssertTrue(ordinary.isSelected)
+        XCTAssertTrue(all.isSelected)
+        XCTAssertEqual(all.label, "全部")
         XCTAssertFalse(work.isSelected)
-        XCTAssertEqual(ordinary.frame.minX, 16, accuracy: 1)
+        XCTAssertEqual(all.frame.minX, 16, accuracy: 1)
         XCTAssertEqual(app.frame.width - work.frame.maxX, 16, accuracy: 1)
-        XCTAssertEqual(ordinary.frame.width, work.frame.width, accuracy: 1)
-        XCTAssertEqual(work.frame.minX - ordinary.frame.maxX, 10, accuracy: 1)
-        XCTAssertEqual(work.frame.minY, ordinary.frame.minY, accuracy: 1)
-        XCTAssertEqual(nextRow.frame.minY - ordinary.frame.maxY, 10, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(ordinary.frame.height, 54)
+        XCTAssertEqual(all.frame.width, work.frame.width, accuracy: 1)
+        XCTAssertEqual(work.frame.minX - all.frame.maxX, 10, accuracy: 1)
+        XCTAssertEqual(work.frame.minY, all.frame.minY, accuracy: 1)
+        XCTAssertEqual(nextRow.frame.minY - all.frame.maxY, 10, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(all.frame.height, 54)
         screenshot("ClipboardExpandedCategories", in: app)
-        tapKeyboard(app.buttons["folder-ordinary"], in: app)
+        tapKeyboard(all, in: app)
         XCTAssertTrue(trialKey.waitForExistence(timeout: 5))
         trialKey.swipeLeft()
         tapKeyboard(app.buttons["归类"], in: app)
+        XCTAssertFalse(all.exists)
         tapKeyboard(app.buttons["folder-work"], in: app)
-        XCTAssertTrue(trialKey.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(trialKey.waitForExistence(timeout: 5))
         tapKeyboard(app.buttons["tab-work"], in: app)
         XCTAssertTrue(trialKey.waitForExistence(timeout: 5))
         trialKey.swipeLeft()
@@ -435,14 +437,14 @@ final class ClipboardUITests: XCTestCase {
         XCTAssertTrue(trialKey.waitForExistence(timeout: 5))
         openActions(in: app, category: "work")
         tapKeyboard(app.buttons["undoHistory"], in: app)
-        tapKeyboard(app.buttons["tab-ordinary"], in: app)
+        tapKeyboard(app.buttons["tab-all"], in: app)
         XCTAssertTrue(trialKey.waitForExistence(timeout: 5))
         trialKey.swipeLeft()
         tapKeyboard(app.buttons["删除"], in: app)
         XCTAssertTrue(trialKey.waitForNonExistence(timeout: 5))
         app.buttons["finishTrial"].tap()
 
-        fixture.launchArguments = []
+        fixture.launchArguments = ["-TestEmptyPasteboard"]
         fixture.launch()
         fixture.textViews["input"].tap()
         selectClipboard(in: fixture, expecting: historyKey("图片", in: fixture))
@@ -453,6 +455,10 @@ final class ClipboardUITests: XCTestCase {
         tapTrailingEdge(historyKey(text, in: fixture), in: fixture)
         let typed = try XCTUnwrap(input.value as? String)
         XCTAssertTrue(typed.hasSuffix(text))
+        fixture.buttons["Clear system clipboard"].tap()
+        XCTAssertTrue(fixture.staticTexts["copyStatus"].wait(for: \.label, toEqual: "Clipboard cleared", timeout: 5))
+        XCTAssertTrue(picture.exists)
+        XCTAssertTrue(historyKey(text, in: fixture).exists)
         openActions(in: fixture)
         tapKeyboard(fixture.buttons["clearHistory"], in: fixture)
         tapKeyboard(fixture.buttons["cancelClear"], in: fixture)
@@ -540,8 +546,8 @@ final class ClipboardUITests: XCTestCase {
         let choice = choices.firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 8), fixture.debugDescription)
         XCTAssertEqual(choices.count, 1)
-        XCTAssertGreaterThan(choice.frame.midY, fixture.buttons["folder-ordinary"].frame.midY + 20)
-        XCTAssertGreaterThan(choice.frame.height, fixture.buttons["folder-ordinary"].frame.height + 4)
+        XCTAssertGreaterThan(choice.frame.midY, fixture.buttons["folder-all"].frame.midY + 20)
+        XCTAssertGreaterThan(choice.frame.height, fixture.buttons["folder-all"].frame.height + 4)
         XCTAssertEqual(choice.frame.height, fixture.buttons["folder-frequent"].frame.height, accuracy: 1)
         XCTAssertEqual(arrow.frame, collapsedFrame)
         screenshot("ClipboardWrappedCategories", in: fixture)
@@ -624,13 +630,13 @@ final class ClipboardUITests: XCTestCase {
             copyInFixture(item)
             XCTAssertTrue(waitFor(historyKey(name, in: fixture), seconds: 30))
         }
-        let ordinary = fixture.buttons["tab-ordinary"]
+        let all = fixture.buttons["tab-all"]
         let row = historyKey("短句", in: fixture)
         XCTAssertFalse(fixture.buttons["keyboardReturn"].exists)
         screenshot("ClipboardEmptySearch", in: fixture)
         let top = nativeTop(for: expand, in: fixture)
         attachGeometry("ClipboardSurfaceGeometry", in: fixture, fields: [
-            "category": ordinary.frame, "arrow": expand.frame, "row": row.frame
+            "category": all.frame, "arrow": expand.frame, "row": row.frame
         ], panelTop: top)
         row.tap()
         XCTAssertEqual(field.value as? String, "短句")

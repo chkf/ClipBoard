@@ -14,13 +14,15 @@ final class ClipboardSession: ObservableObject {
     @Published private(set) var checkingInitialPasteboard = false
     @Published private(set) var copied = 0
     @Published private(set) var message: String?
+    @Published private(set) var captureError: String?
     @Published private(set) var fullAccess = false
-    @Published private(set) var categories: [ClipCategory] = [.ordinary]
-    @Published private(set) var category = ClipCategory.ordinary.id
+    @Published private(set) var categories: [ClipCategory] = [.all]
+    @Published private(set) var category = ClipCategory.all.id
     @Published private(set) var undoAvailable = false
     @Published private(set) var ordinaryCount = 0
     private(set) var store: HistoryStore?
     private let keyboardAccess: (() -> Bool)?
+    private let pasteboardProviders: @MainActor () -> [NSItemProvider]
     private let openingPage: (() throws -> HistoryStore.OpeningPage)?
     private let open: (Bool) async throws -> HistoryStore
     private var monitor: Task<Void, Never>?
@@ -45,9 +47,11 @@ final class ClipboardSession: ObservableObject {
 
     init(keyboardAccess: (() -> Bool)? = nil,
          openingPage: (() throws -> HistoryStore.OpeningPage)? = nil,
+         pasteboardProviders: @escaping @MainActor () -> [NSItemProvider] = { UIPasteboard.general.itemProviders },
          open: @escaping (Bool) async throws -> HistoryStore = { try await HistoryStore.shared(readOnly: $0) }) {
         self.keyboardAccess = keyboardAccess
         self.openingPage = openingPage
+        self.pasteboardProviders = pasteboardProviders
         self.open = open
     }
 
@@ -58,18 +62,18 @@ final class ClipboardSession: ObservableObject {
             if resuming { verifiedStamp = nil }
             return
         }
-        let reuse = entryPhase == .history && category == ClipCategory.ordinary.id &&
+        let reuse = entryPhase == .history && category == ClipCategory.all.id &&
             self.fullAccess == fullAccess && self.captureEnabled == captureEnabled
         suspendForSwitch()
         if reuse {
             let cutoff = settings.cutoff(at: Date())
-            let retained = rows.prefix(60).filter { $0.isPinned || $0.updated > cutoff }
+            let retained = rows.prefix(60).filter { $0.isRetained(after: cutoff) }
             if rows != retained { rows = retained }
         } else if let openingPage, let page = try? openingPage() {
             settings = page.settings
             categories = page.categories
             rows = page.rows
-            category = ClipCategory.ordinary.id
+            category = ClipCategory.all.id
             ordinaryCount = 0
             lastPrune = .distantPast
             entryPhase = .history
@@ -94,6 +98,7 @@ final class ClipboardSession: ObservableObject {
                     // The provider may become readable after a paste prompt while UIKit
                     // still exposes the same (batched) counter to the extension.
                     self.verifiedStamp = nil
+                    self.resetCaptureFailure()
                     await self.tick(generation)
                 }
             }
@@ -132,8 +137,7 @@ final class ClipboardSession: ObservableObject {
         capture = nil
         captureStamp = nil
         generation = UUID()
-        failedStamp = nil
-        failedAttempts = 0
+        resetCaptureFailure()
         verifiedStamp = nil
         revision = -1
         let edit = pendingEdit
@@ -156,7 +160,7 @@ final class ClipboardSession: ObservableObject {
 
     func finishDisappearance() {
         guard !active else { return }
-        if category != ClipCategory.ordinary.id || entryPhase != .history {
+        if category != ClipCategory.all.id || entryPhase != .history {
             clearPresentation()
         } else if rows.count > 60 {
             rows = Array(rows.prefix(60))
@@ -165,8 +169,8 @@ final class ClipboardSession: ObservableObject {
 
     private func clearPresentation() {
         entryPhase = .preparing
-        category = ClipCategory.ordinary.id
-        categories = [.ordinary]
+        category = ClipCategory.all.id
+        categories = [.all]
         undoAvailable = false
         ordinaryCount = 0
         lastPrune = .distantPast
@@ -174,6 +178,12 @@ final class ClipboardSession: ObservableObject {
         rows = []
         message = nil
         checkingInitialPasteboard = false
+    }
+
+    private func resetCaptureFailure() {
+        failedStamp = nil
+        failedAttempts = 0
+        if captureError != nil { captureError = nil }
     }
 
     private func tick(_ cycle: UUID) async {
@@ -199,14 +209,20 @@ final class ClipboardSession: ObservableObject {
             let state = try await refresh(store, cycle: cycle)
             guard generation == cycle, active, fullAccess, captureEnabled else { return }
             let stamp = SystemPasteboard.stamp
+            if failedStamp != nil, failedStamp != stamp { resetCaptureFailure() }
             if captureStamp == stamp { return }
             capture?.cancel()
             capture = nil
             captureStamp = nil
             // On first appearance verify the content as well as the counter. UIKit may
             // publish a batched counter update at the end of a foreground event loop.
-            if failedStamp == stamp, failedAttempts >= 3 || Date() < retryAfter { return }
             guard state.event?.stamp != stamp || verifiedStamp != stamp else { return }
+            guard SystemPasteboard.hasCaptureContent else {
+                resetCaptureFailure()
+                if checkingInitialPasteboard { checkingInitialPasteboard = false }
+                return
+            }
+            if failedStamp == stamp, failedAttempts >= 3 || Date() < retryAfter { return }
             captureStamp = stamp
             capture = Task { [weak self] in
                 guard let self else { return }
@@ -218,32 +234,33 @@ final class ClipboardSession: ObservableObject {
                     }
                 }
                 do {
-                    guard let providers = try SystemPasteboard.providers() else { return }
-                    let clip = try await SystemPasteboard.read(providers)
+                    let clip = try await SystemPasteboard.read(self.pasteboardProviders())
                     try Task.checkCancellation()
                     // A paste prompt may temporarily deactivate the host while an authorized
                     // provider finishes. Entering the background invalidates the generation.
                     guard self.generation == cycle, self.fullAccess, self.keyboardAccess?() != false, SystemPasteboard.stamp == stamp else { return }
-                    if clip == nil, UIPasteboard.general.hasImages { throw HistoryError.unreadable }
+                    // UIKit can expose an empty provider or type list before the same copy becomes readable.
+                    guard let clip else { self.resetCaptureFailure(); return }
                     try await store.observe(clip, stamp: stamp, replacing: state.event)
                     guard self.generation == cycle else { return }
-                    self.failedStamp = nil
-                    self.failedAttempts = 0
-                    self.message = nil
+                    self.resetCaptureFailure()
                     let committed = try await self.refresh(store, cycle: cycle)
-                    if self.generation == cycle, committed.event == PasteEvent(stamp: stamp, key: clip?.key) {
+                    if self.generation == cycle, committed.event == PasteEvent(stamp: stamp, key: clip.key) {
                         self.verifiedStamp = stamp
                     }
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard self.generation == cycle, !Task.isCancelled else { return }
+                    guard self.generation == cycle, !Task.isCancelled, SystemPasteboard.stamp == stamp else { return }
                     if case HistoryError.unreadable = error {
+                        guard SystemPasteboard.hasCaptureContent else { self.resetCaptureFailure(); return }
                         self.failedAttempts = self.failedStamp == stamp ? self.failedAttempts + 1 : 1
                         self.failedStamp = stamp
                         self.retryAfter = Date().addingTimeInterval(Double(self.failedAttempts))
+                        self.captureError = error.localizedDescription
+                    } else {
+                        self.message = error.localizedDescription
                     }
-                    self.message = error.localizedDescription
                 }
             }
         } catch {
@@ -263,9 +280,8 @@ final class ClipboardSession: ObservableObject {
         let limit = max(60, rows.count)
         let now = Date()
         // Time alone can age a row out of a read-only keyboard without a database revision.
-        let expired = category == ClipCategory.ordinary.id && rows.last.map {
-            !$0.isPinned && $0.updated <= settings.cutoff(at: now)
-        } == true
+        let cutoff = settings.cutoff(at: now)
+        let expired = category == ClipCategory.all.id && rows.contains { !$0.isRetained(after: cutoff) }
         let (state, page) = try await store.categoryPage(since: expired ? -1 : revision, category: category, limit: limit, now: now)
         guard generation == cycle, list == listGeneration, let page,
               state.revision > revision || (expired && state.revision == revision) else { return state }

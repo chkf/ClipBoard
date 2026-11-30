@@ -21,16 +21,17 @@ final class OrganizationTests: XCTestCase {
         try await store.organize(.remove(row.id))
         try await store.undoOrganization()
         let recovered = try await store.page(category: group.id)
-        XCTAssertEqual(recovered,[row])
+        XCTAssertEqual(recovered.map(\.id), [row.id])
+        XCTAssertEqual(recovered.first?.categoryID, group.id)
         try await store.undoOrganization()
-        let ordinary = try await store.page(category: ClipCategory.ordinary.id)
+        let ordinary = try await store.page(category: ClipCategory.unfiledID)
         XCTAssertEqual(ordinary,[row])
         try await store.organize(.move(row.id,to: group.id))
         let reopened = try HistoryStore(directory: directory)
         let reopenedDepth = try await reopened.undoDepth()
         let filed = try await reopened.page(category: group.id)
         XCTAssertEqual(reopenedDepth,0)
-        XCTAssertEqual(filed,[row])
+        XCTAssertEqual(filed, recovered)
         try await store.discardUndo()
         let clearedDepth = try await store.undoDepth()
         XCTAssertEqual(clearedDepth,0)
@@ -75,11 +76,48 @@ final class OrganizationTests: XCTestCase {
             XCTFail("A pending deletion must still match the displayed category")
         } catch CategoryError.changed { }
         let filed = try await store.page(category: group.id)
-        XCTAssertEqual(filed, [row])
+        XCTAssertEqual(filed.map(\.id), [row.id])
+        XCTAssertEqual(filed.first?.categoryID, group.id)
         let remove = CategoryRequest(id: UUID(), operation: .remove, category: renamed)
         try await store.applyCategory(remove)
         try await store.applyCategory(remove)
-        let ordinary = try await store.page(category: ClipCategory.ordinary.id)
+        let ordinary = try await store.page(category: ClipCategory.unfiledID)
         XCTAssertEqual(ordinary, [row])
+    }
+
+    func testAllIncludesFiledRecordsOnceAcrossPagesAndKeepsLegacyFolderDistinct() async throws {
+        let store = try HistoryStore(directory: directory)
+        // A pre-upgrade pending request can create a folder with the new system label.
+        let custom = ClipCategory(id: UUID().uuidString, name: "全部")
+        try await store.applyCategory(CategoryRequest(id: UUID(), operation: .add, category: custom))
+        var ids = Set<String>()
+        for count in 1...65 {
+            let row = try await capture("条目 \(count)", count, into: store)
+            ids.insert(row.id)
+            if count.isMultiple(of: 2) { try await store.organize(.move(row.id, to: custom.id)) }
+            if count == 1 { try await store.organize(.pin(row.id, true)) }
+        }
+        let reader = try HistoryStore(directory: directory, readOnly: true)
+        let cutoff = HistorySettings().cutoff(at: Date())
+        let first = try await reader.page(category: ClipCategory.all.id, ordinaryCutoff: cutoff)
+        let second = try await reader.page(after: first.last, category: ClipCategory.all.id, ordinaryCutoff: cutoff)
+        XCTAssertEqual(first.count, 60)
+        XCTAssertEqual(second.count, 5)
+        XCTAssertEqual(Set((first + second).map(\.id)), ids)
+        XCTAssertTrue(first.first?.isPinned == true)
+        let filed = try await reader.page(category: custom.id)
+        XCTAssertEqual((first + second).filter { $0.categoryID == custom.id }, filed)
+        let groups = try await reader.categories()
+        XCTAssertEqual(groups.first, .all)
+        XCTAssertEqual(groups.first?.displayName, "全部")
+        XCTAssertEqual(groups.last?.displayName, "全部（自建）")
+        let row = try XCTUnwrap(filed.first)
+        do {
+            try await store.organize(.move(row.id, to: ClipCategory.all.id))
+            XCTFail("The aggregate tab cannot own a record")
+        } catch CategoryError.changed {}
+        try await store.organize(.move(row.id, to: ClipCategory.unfiledID))
+        let refreshed = try await reader.page(category: ClipCategory.all.id, ordinaryCutoff: cutoff)
+        XCTAssertNil(try XCTUnwrap(refreshed.first { $0.id == row.id }).categoryID)
     }
 }

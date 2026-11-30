@@ -3,8 +3,14 @@ import Foundation
 struct ClipCategory: Codable, Hashable, Identifiable {
     let id: String
     var name: String
-    static let ordinary = ClipCategory(id: "", name: "普通")
+    static let all = ClipCategory(id: "all", name: "全部")
+    static let unfiledID = ""
     static let initial = [ClipCategory(id: "work", name: "工作"), ClipCategory(id: "frequent", name: "常用")]
+
+    // Older versions allowed a user folder with the same name as the new All tab.
+    var displayName: String {
+        id != Self.all.id && name.caseInsensitiveCompare(Self.all.name) == .orderedSame ? name + "（自建）" : name
+    }
 }
 
 /// A user-confirmed category change in the containing app's dedicated input field.
@@ -32,7 +38,8 @@ struct CategoryRequest: Codable, Equatable, Identifiable {
         guard let text, text.hasPrefix(prefix),
               let data = Data(base64Encoded: String(text.dropFirst(prefix.count))),
               let request = try? JSONDecoder().decode(Self.self, from: data),
-              !request.category.id.isEmpty, !request.category.name.isEmpty else { return nil }
+              !request.category.id.isEmpty, request.category.id != ClipCategory.all.id,
+              !request.category.name.isEmpty else { return nil }
         return request
     }
 }

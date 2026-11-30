@@ -29,7 +29,7 @@ extension HistoryStore {
             let state = try self.state()
             guard state.revision > revision else { return (state, nil) }
             let groups = try categories()
-            let selected = groups.contains { $0.id == category } ? category : ClipCategory.ordinary.id
+            let selected = groups.contains { $0.id == category } ? category : ClipCategory.all.id
             let cutoff = state.settings.cutoff(at: now)
             let snapshot = try CategoryPage(categories: groups, selected: selected,
                                            rows: page(limit: limit, category: selected, ordinaryCutoff: cutoff),
@@ -43,8 +43,8 @@ extension HistoryStore {
     }
 
     static func readCategories(_ db: Database, supportsCategories: Bool) throws -> [ClipCategory] {
-        guard supportsCategories else { return [.ordinary] }
-        return [.ordinary] + (try db.query("SELECT id,name FROM categories ORDER BY rowid") {
+        guard supportsCategories else { return [.all] }
+        return [.all] + (try db.query("SELECT id,name FROM categories ORDER BY rowid") {
             ClipCategory(id: $0.text(0), name: $0.text(1))
         })
     }
@@ -54,10 +54,10 @@ extension HistoryStore {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         guard !name.isEmpty else { throw CategoryError.emptyName }
         let category = ClipCategory(id: id ?? UUID().uuidString, name: name)
-        guard category.id != ClipCategory.ordinary.id else { throw CategoryError.duplicateName }
+        guard !category.id.isEmpty, category.id != ClipCategory.all.id else { throw CategoryError.duplicateName }
         try db.transaction {
             let duplicate = try db.query("SELECT 1 FROM categories WHERE name=? AND id<>?", [.text(name),.text(category.id)]) { $0.integer(0) }
-            guard name != ClipCategory.ordinary.name, duplicate.isEmpty else { throw CategoryError.duplicateName }
+            guard duplicate.isEmpty else { throw CategoryError.duplicateName }
             if id == nil || inserting {
                 let existing = try db.query("SELECT name FROM categories WHERE id=?", [.text(category.id)]) { $0.text(0) }.first
                 if let existing {
@@ -81,7 +81,7 @@ extension HistoryStore {
     }
 
     func deleteCategory(_ id: String, expectedName: String? = nil) throws {
-        guard id != ClipCategory.ordinary.id else { return }
+        guard !id.isEmpty, id != ClipCategory.all.id else { return }
         try db.transaction {
             if let expectedName, let actual = try db.query("SELECT name FROM categories WHERE id=?", [.text(id)], map: { $0.text(0) }).first,
                actual != expectedName { throw CategoryError.changed }
@@ -111,12 +111,13 @@ extension HistoryStore {
             let step = try undoDepth() + 1
             switch action {
             case .move(let id, let destination):
+                guard destination != ClipCategory.all.id else { throw CategoryError.changed }
                 let fields: [SQLValue] = [.integer(step), .text(id), .text(destination)]
                 guard try db.execute("""
                     INSERT INTO undo_rows(step,kind,id,category) SELECT ?,'move',c.id,f.category
                     FROM clips c LEFT JOIN filing f ON f.id=c.id WHERE c.id=? AND COALESCE(f.category,'')<>?
                     """, fields) > 0 else { return }
-                if destination == ClipCategory.ordinary.id { try db.execute("DELETE FROM filing WHERE id=?",[.text(id)]) }
+                if destination == ClipCategory.unfiledID { try db.execute("DELETE FROM filing WHERE id=?",[.text(id)]) }
                 else { try db.execute("INSERT OR REPLACE INTO filing(id,category) VALUES(?,?)",[.text(id),.text(destination)]) }
             case .pin(let id, let enabled):
                 guard try db.execute("""

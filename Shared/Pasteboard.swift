@@ -6,30 +6,18 @@ enum SystemPasteboard {
         PasteStamp(boot: PasteStamp.systemBoot, count: UIPasteboard.general.changeCount)
     }
 
-    // UIKit publishes providers first; representations and image decoding load off the UI thread.
-    @MainActor static func providers() throws -> [NSItemProvider]? {
+    @MainActor static var hasCaptureContent: Bool {
         let board = UIPasteboard.general
-        // During foreground hand-off the change count can be visible before the representations.
-        // An empty type probe is cheap to retry and must not consume a copy event.
-        let hasImages = board.hasImages
-        guard hasImages || board.hasStrings || board.hasURLs else { return nil }
-        let providers = board.itemProviders
-        guard !providers.isEmpty else { throw HistoryError.unreadable }
-        if hasImages, !board.hasStrings, !board.hasURLs,
-           !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
-            return nil
-        }
-        return providers
+        return board.hasStrings || board.hasImages || board.hasURLs
     }
 
     static func read(_ providers: [NSItemProvider]) async throws -> PreparedClip? {
         for provider in providers {
             try Task.checkCancellation()
             let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-            if provider.registeredTypeIdentifiers.isEmpty { throw HistoryError.unreadable }
             if let image = types.first(where: { $0.conforms(to: .image) }) {
                 let data = try await representation(image.identifier, from: provider)
-                return try ImageContent.prepare(data)
+                if !data.isEmpty { return try ImageContent.prepare(data) }
             }
             if types.contains(where: { $0.conforms(to: .fileURL) }) { continue }
             if let text = types.first(where: { $0.conforms(to: .plainText) }) {
@@ -45,16 +33,25 @@ enum SystemPasteboard {
                 guard let string else { throw HistoryError.unreadable }
                 if !string.isEmpty { return .text(string) }
             } else if types.contains(where: { $0.conforms(to: .url) }) {
-                let url: URL = try await withCheckedThrowingContinuation { continuation in
-                    provider.loadObject(ofClass: NSURL.self) { value, _ in
+                let url: URL? = try await withCheckedThrowingContinuation { continuation in
+                    provider.loadObject(ofClass: NSURL.self) { value, error in
                         if let value = value as? URL { continuation.resume(returning: value) }
+                        else if representationIsUnavailable(error) { continuation.resume(returning: nil) }
                         else { continuation.resume(throwing: HistoryError.unreadable) }
                     }
                 }
-                if !url.isFileURL { return .text(url.absoluteString) }
+                if let url, !url.isFileURL { return .text(url.absoluteString) }
             }
         }
         return nil
+    }
+
+    private static func representationIsUnavailable(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return true }
+        let cause = (error.userInfo[NSUnderlyingErrorKey] as? NSError) ?? error
+        guard cause.domain == NSItemProvider.errorDomain else { return false }
+        return cause.code == NSItemProvider.ErrorCode.itemUnavailableError.rawValue ||
+            cause.code == NSItemProvider.ErrorCode.unavailableCoercionError.rawValue
     }
 
     private static func representation(_ type: String, from provider: NSItemProvider) async throws -> Data {
@@ -62,8 +59,9 @@ enum SystemPasteboard {
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
-                let read = provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                let read = provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
                     if let data { continuation.resume(returning: data) }
+                    else if representationIsUnavailable(error) { continuation.resume(returning: Data()) }
                     else { continuation.resume(throwing: HistoryError.unreadable) }
                 }
                 progress.addChild(read, withPendingUnitCount: 1)

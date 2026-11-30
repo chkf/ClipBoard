@@ -168,10 +168,10 @@ final class HistoryTests: XCTestCase {
         try await capture(.text("再次复制"), 5, day: 2)
         let cutoff = start.addingTimeInterval(72 * 3600)
         let reader = try HistoryStore(directory: directory, readOnly: true)
-        let before = try await reader.categoryPage(since: -1, category: "", limit: 60, now: cutoff.addingTimeInterval(-1))
-        XCTAssertEqual(Set(try XCTUnwrap(before.1).rows.map(\.preview)), ["置顶", "到期", "再次复制"])
-        let after = try await reader.categoryPage(since: -1, category: "", limit: 60, now: cutoff)
-        XCTAssertEqual(try XCTUnwrap(after.1).rows.map(\.preview), ["置顶", "再次复制"])
+        let before = try await reader.categoryPage(since: -1, category: ClipCategory.all.id, limit: 60, now: cutoff.addingTimeInterval(-1))
+        XCTAssertEqual(Set(try XCTUnwrap(before.1).rows.map(\.preview)), ["置顶", "到期", "再次复制", "已归类"])
+        let after = try await reader.categoryPage(since: -1, category: ClipCategory.all.id, limit: 60, now: cutoff)
+        XCTAssertEqual(try XCTUnwrap(after.1).rows.map(\.preview), ["置顶", "再次复制", "已归类"])
         try await store.prune(now: cutoff)
         let remaining = try await store.page()
         XCTAssertEqual(Set(remaining.map(\.preview)), ["置顶", "已归类", "再次复制"])
@@ -197,13 +197,24 @@ final class HistoryTests: XCTestCase {
         let data = Data("{\\rtf1 text}".utf8)
         let rich = NSItemProvider(item: data as NSData, typeIdentifier: UTType.rtf.identifier)
         let file = NSItemProvider(object: NSURL(fileURLWithPath: "/example"))
-        let unsupported = try await SystemPasteboard.read([rich, file])
+        let blank = NSItemProvider()
+        let unavailable = NSItemProvider()
+        unavailable.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) { complete in
+            complete(nil, NSError(domain: NSItemProvider.errorDomain, code: NSItemProvider.ErrorCode.itemUnavailableError.rawValue))
+            return nil
+        }
+        let emptyImage = NSItemProvider()
+        emptyImage.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { complete in
+            complete(Data(), nil)
+            return nil
+        }
+        let unsupported = try await SystemPasteboard.read([blank, rich, file, emptyImage, unavailable, NSItemProvider(object: "" as NSString)])
         XCTAssertNil(unsupported)
         let provider = NSItemProvider(object: NSURL(string: "https://example.org/a")!)
         let url = try await SystemPasteboard.read([provider])
         XCTAssertEqual(url?.body.text, "https://example.org/a")
         let raw = "  code\n\t\n"
-        let text = try await SystemPasteboard.read([NSItemProvider(object: raw as NSString)])
+        let text = try await SystemPasteboard.read([blank, emptyImage, unavailable, NSItemProvider(object: raw as NSString)])
         XCTAssertEqual(text?.body.data, Data(raw.utf8))
     }
 
