@@ -213,22 +213,37 @@ actor HistoryStore {
         let membership = supportsCategories ? "f.category" : "NULL"
         let filingJoin = supportsCategories ? " LEFT JOIN filing f ON f.id=c.id " : " "
         if supportsPins, cursor == nil, query.isEmpty, category == ClipCategory.all.id, let cutoff = ordinaryCutoff, limit > 0 {
-            // The recency index can stop at the visible page. Ordering a left join
-            // by pin rank would sort the entire history even for twelve previews.
-            let sql = """
+            // Bound the recency scan before checking expiry. A keyboard opened after
+            // a long absence may have many old unfiled records awaiting the next prune.
+            var sql = """
                 WITH pinned AS (
                     SELECT c.id,c.preview,c.is_image,c.updated,p.pinned,\(membership)
                     FROM pins p JOIN clips c ON c.id=p.id \(filingJoin)
                     WHERE p.pinned>0 ORDER BY p.pinned DESC,c.updated DESC,c.id DESC LIMIT ?
                 ), recent AS (
-                    SELECT c.id,c.preview,c.is_image,c.updated,0,\(membership) FROM clips c \(filingJoin)
-                    WHERE (c.updated>? OR \(membership) IS NOT NULL)
-                    AND NOT EXISTS(SELECT 1 FROM pins p WHERE p.id=c.id AND p.pinned>0)
+                    SELECT c.id,c.preview,c.is_image,c.updated,0,\(membership) AS category FROM clips c \(filingJoin)
+                    WHERE NOT EXISTS(SELECT 1 FROM pins p WHERE p.id=c.id AND p.pinned>0)
                     ORDER BY c.updated DESC,c.id DESC LIMIT ?
+                ), page AS (
+                    SELECT * FROM pinned UNION ALL SELECT * FROM recent WHERE updated>? OR category IS NOT NULL
+                    ORDER BY 5 DESC,4 DESC,1 DESC LIMIT ?
                 )
-                SELECT * FROM pinned UNION ALL SELECT * FROM recent ORDER BY 5 DESC,4 DESC,1 DESC LIMIT ?
+                SELECT * FROM page
                 """
-            return try db.query(sql, [.integer(limit), .real(cutoff), .integer(limit), .integer(limit)], map: decodeRow)
+            var values: [SQLValue] = [.integer(limit), .integer(limit), .real(cutoff), .integer(limit)]
+            if supportsCategories {
+                // Fill any vacant slots from the filing index. Both parts see the same snapshot.
+                sql += """
+                     UNION ALL SELECT * FROM (
+                        SELECT c.id,c.preview,c.is_image,c.updated,0,f.category FROM filing f CROSS JOIN clips c ON c.id=f.id
+                        WHERE c.updated<=? AND f.id NOT IN (SELECT id FROM page)
+                        AND NOT EXISTS(SELECT 1 FROM pins p WHERE p.id=c.id AND p.pinned>0)
+                        ORDER BY c.updated DESC,c.id DESC LIMIT ?-(SELECT COUNT(*) FROM page)
+                    ) ORDER BY 5 DESC,4 DESC,1 DESC
+                    """
+                values += [.real(cutoff), .integer(limit)]
+            }
+            return try db.query(sql, values, map: decodeRow)
         }
         let rank = supportsPins ? "COALESCE(p.pinned,0)" : "0.0"
         var sql = "SELECT c.id,c.preview,c.is_image,c.updated," + rank + "," + membership + " FROM clips c " + filingJoin

@@ -77,6 +77,12 @@ final class SessionTests: XCTestCase {
         let pinned = try XCTUnwrap(all.first { $0.preview == "置顶" })
         try await store.organize(.move(filed.id, to: "work"))
         try await store.organize(.pin(pinned.id, true))
+        // Put the old filed record beyond the twelve newest candidates on cold entry.
+        for index in 6...20 {
+            let previous = try await store.state().event
+            try await store.observe(.text("过期 \(index)"), stamp: .init(boot: 1, count: index), replacing: previous,
+                                    now: old.addingTimeInterval(Double(index)))
+        }
         let expected = ["置顶", "第二条", "第一条", "归档"]
         let writerGate = AsyncStream<Void>.makeStream()
         var attempts = 0
