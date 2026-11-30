@@ -36,7 +36,7 @@ enum SystemPasteboard {
                 let url: URL? = try await withCheckedThrowingContinuation { continuation in
                     provider.loadObject(ofClass: NSURL.self) { value, error in
                         if let value = value as? URL { continuation.resume(returning: value) }
-                        else if error == nil { continuation.resume(returning: nil) }
+                        else if representationIsUnavailable(error) { continuation.resume(returning: nil) }
                         else { continuation.resume(throwing: HistoryError.unreadable) }
                     }
                 }
@@ -46,6 +46,14 @@ enum SystemPasteboard {
         return nil
     }
 
+    private static func representationIsUnavailable(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return true }
+        let cause = (error.userInfo[NSUnderlyingErrorKey] as? NSError) ?? error
+        guard cause.domain == NSItemProvider.errorDomain else { return false }
+        return cause.code == NSItemProvider.ErrorCode.itemUnavailableError.rawValue ||
+            cause.code == NSItemProvider.ErrorCode.unavailableCoercionError.rawValue
+    }
+
     private static func representation(_ type: String, from provider: NSItemProvider) async throws -> Data {
         let progress = Progress(totalUnitCount: 1)
         return try await withTaskCancellationHandler {
@@ -53,7 +61,7 @@ enum SystemPasteboard {
             return try await withCheckedThrowingContinuation { continuation in
                 let read = provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
                     if let data { continuation.resume(returning: data) }
-                    else if error == nil { continuation.resume(returning: Data()) }
+                    else if representationIsUnavailable(error) { continuation.resume(returning: Data()) }
                     else { continuation.resume(throwing: HistoryError.unreadable) }
                 }
                 progress.addChild(read, withPendingUnitCount: 1)

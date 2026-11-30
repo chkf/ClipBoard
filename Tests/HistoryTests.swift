@@ -198,18 +198,23 @@ final class HistoryTests: XCTestCase {
         let rich = NSItemProvider(item: data as NSData, typeIdentifier: UTType.rtf.identifier)
         let file = NSItemProvider(object: NSURL(fileURLWithPath: "/example"))
         let blank = NSItemProvider()
+        let unavailable = NSItemProvider()
+        unavailable.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) { complete in
+            complete(nil, NSError(domain: NSItemProvider.errorDomain, code: NSItemProvider.ErrorCode.itemUnavailableError.rawValue))
+            return nil
+        }
         let emptyImage = NSItemProvider()
         emptyImage.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { complete in
             complete(Data(), nil)
             return nil
         }
-        let unsupported = try await SystemPasteboard.read([blank, rich, file, emptyImage, NSItemProvider(object: "" as NSString)])
+        let unsupported = try await SystemPasteboard.read([blank, rich, file, emptyImage, unavailable, NSItemProvider(object: "" as NSString)])
         XCTAssertNil(unsupported)
         let provider = NSItemProvider(object: NSURL(string: "https://example.org/a")!)
         let url = try await SystemPasteboard.read([provider])
         XCTAssertEqual(url?.body.text, "https://example.org/a")
         let raw = "  code\n\t\n"
-        let text = try await SystemPasteboard.read([blank, emptyImage, NSItemProvider(object: raw as NSString)])
+        let text = try await SystemPasteboard.read([blank, emptyImage, unavailable, NSItemProvider(object: raw as NSString)])
         XCTAssertEqual(text?.body.data, Data(raw.utf8))
     }
 
