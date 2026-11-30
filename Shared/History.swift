@@ -9,7 +9,12 @@ struct ClipRow: Identifiable, Equatable {
     let isImage: Bool
     let updated: Double
     var pinnedAt: Double = 0
+    var categoryID: String? = nil
     var isPinned: Bool { pinnedAt > 0 }
+
+    func isRetained(after cutoff: TimeInterval) -> Bool {
+        isPinned || categoryID != nil || updated > cutoff
+    }
 }
 
 struct ClipBody {
@@ -114,7 +119,7 @@ actor HistoryStore {
                 let groups = tables.contains("categories")
                 return try OpeningPage(settings: settings, categories: readCategories(db, supportsCategories: groups),
                     rows: readRows(db, supportsPins: tables.contains("pins"), supportsCategories: groups, after: nil,
-                                   limit: 12, matching: "", category: ClipCategory.ordinary.id, ordinaryCutoff: settings.cutoff(at: now)))
+                                   limit: 12, matching: "", category: ClipCategory.all.id, ordinaryCutoff: settings.cutoff(at: now)))
             }
         }
     }
@@ -205,17 +210,20 @@ actor HistoryStore {
 
     private static func readRows(_ db: Database, supportsPins: Bool, supportsCategories: Bool, after cursor: ClipRow?,
                                  limit: Int, matching query: String, category: String?, ordinaryCutoff: TimeInterval?) throws -> [ClipRow] {
-        if supportsPins, cursor == nil, query.isEmpty, category == ClipCategory.ordinary.id, let cutoff = ordinaryCutoff, limit > 0 {
+        let membership = supportsCategories ? "f.category" : "NULL"
+        let filingJoin = supportsCategories ? " LEFT JOIN filing f ON f.id=c.id " : " "
+        if supportsPins, cursor == nil, query.isEmpty, category == ClipCategory.all.id, let cutoff = ordinaryCutoff, limit > 0 {
             // The recency index can stop at the visible page. Ordering a left join
             // by pin rank would sort the entire history even for twelve previews.
-            let ordinary = supportsCategories ? " AND NOT EXISTS(SELECT 1 FROM filing f WHERE f.id=c.id)" : ""
             let sql = """
                 WITH pinned AS (
-                    SELECT c.id,c.preview,c.is_image,c.updated,p.pinned FROM pins p JOIN clips c ON c.id=p.id
-                    WHERE p.pinned>0 \(ordinary) ORDER BY p.pinned DESC,c.updated DESC,c.id DESC LIMIT ?
+                    SELECT c.id,c.preview,c.is_image,c.updated,p.pinned,\(membership)
+                    FROM pins p JOIN clips c ON c.id=p.id \(filingJoin)
+                    WHERE p.pinned>0 ORDER BY p.pinned DESC,c.updated DESC,c.id DESC LIMIT ?
                 ), recent AS (
-                    SELECT c.id,c.preview,c.is_image,c.updated,0 FROM clips c
-                    WHERE c.updated>? \(ordinary) AND NOT EXISTS(SELECT 1 FROM pins p WHERE p.id=c.id AND p.pinned>0)
+                    SELECT c.id,c.preview,c.is_image,c.updated,0,\(membership) FROM clips c \(filingJoin)
+                    WHERE (c.updated>? OR \(membership) IS NOT NULL)
+                    AND NOT EXISTS(SELECT 1 FROM pins p WHERE p.id=c.id AND p.pinned>0)
                     ORDER BY c.updated DESC,c.id DESC LIMIT ?
                 )
                 SELECT * FROM pinned UNION ALL SELECT * FROM recent ORDER BY 5 DESC,4 DESC,1 DESC LIMIT ?
@@ -223,19 +231,21 @@ actor HistoryStore {
             return try db.query(sql, [.integer(limit), .real(cutoff), .integer(limit), .integer(limit)], map: decodeRow)
         }
         let rank = supportsPins ? "COALESCE(p.pinned,0)" : "0.0"
-        var sql = "SELECT c.id,c.preview,c.is_image,c.updated," + rank + " FROM clips c "
+        var sql = "SELECT c.id,c.preview,c.is_image,c.updated," + rank + "," + membership + " FROM clips c " + filingJoin
         if supportsPins { sql += "LEFT JOIN pins p ON p.id=c.id " }
         var conditions: [String] = []
         var values: [SQLValue] = []
         if let category {
-            if category == ClipCategory.ordinary.id, let ordinaryCutoff {
-                conditions.append("(" + rank + " > 0 OR c.updated > ?)")
+            if category == ClipCategory.all.id || category == ClipCategory.unfiledID, let ordinaryCutoff {
+                conditions.append("(" + rank + " > 0 OR c.updated > ? OR " + membership + " IS NOT NULL)")
                 values.append(.real(ordinaryCutoff))
             }
-            if supportsCategories {
-                if category == ClipCategory.ordinary.id { conditions.append("NOT EXISTS(SELECT 1 FROM filing f WHERE f.id=c.id)") }
-                else { conditions.append("c.id IN (SELECT id FROM filing WHERE category=?)"); values.append(.text(category)) }
-            } else if category != ClipCategory.ordinary.id { return [] }
+            if category == ClipCategory.unfiledID { conditions.append(membership + " IS NULL") }
+            else if category != ClipCategory.all.id {
+                guard supportsCategories else { return [] }
+                conditions.append("f.category=?")
+                values.append(.text(category))
+            }
         }
         if !query.isEmpty {
             sql += "JOIN bodies b ON b.id=c.id "
@@ -252,7 +262,8 @@ actor HistoryStore {
     }
 
     private static func decodeRow(_ row: SQLRow) -> ClipRow {
-        ClipRow(id: row.text(0), preview: row.text(1), isImage: row.integer(2) != 0, updated: row.real(3), pinnedAt: row.real(4))
+        ClipRow(id: row.text(0), preview: row.text(1), isImage: row.integer(2) != 0, updated: row.real(3),
+                pinnedAt: row.real(4), categoryID: row.isNull(5) ? nil : row.text(5))
     }
 
     func body(_ id: String) throws -> ClipBody {

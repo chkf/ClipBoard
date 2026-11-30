@@ -49,3 +49,9 @@ Both published iPhoneOS packages matched their SHA-256 files and contained the S
 The disclosure, category and two record labels stayed visible on all 100 incoming frames on iPhone 17 and all 115 on iPhone 17 Pro Max. The detector caught a single blank frame inserted before or after the first complete page in the reference sequences. UI tests checked the card margins, paired heights with a wrapped name, and navigation back to the selected records. A delayed database reopen preserved the stored page and inserted an early tap once. [Simulator recordings and test results](https://github.com/chkf/ClipBoard/actions/runs/46170541475)
 
 The release run recorded another 135 incoming frames in light mode and 137 in dark mode with both records continuously visible. Both public IPA downloads matched their SHA-256 files and contained the iPhoneOS keyboard extension in build 69. The local package had the private-container flag. [Release checks](https://github.com/chkf/ClipBoard/actions/runs/46174124304) · [Clipboard 1.4.1](https://github.com/chkf/ClipBoard/releases/tag/v1.4.1)
+
+## 7. Aggregate history and empty system clipboard
+
+- [x] 7.1 Open on 全部 and show each retained record once across cold entry, warm entry and pagination. Preserve filing, undo and the unfiled retention window.
+- [x] 7.2 Treat an empty or pending representation as idle. Keep saved rows, clear stale capture errors and retry the same copy when it becomes readable.
+- [ ] 7.3 Verify the new behaviors in the shared and independent keyboard configurations, then publish and check both iPhoneOS downloads.

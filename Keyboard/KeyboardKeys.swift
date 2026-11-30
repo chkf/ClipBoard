@@ -49,20 +49,20 @@ struct CategoryButton: UIViewRepresentable {
         context.coordinator.owner = self
         let isCard: Bool
         switch layout { case .strip: isCard = false; case .card: isCard = true }
-        button.setTitle(isCard ? nil : category.name, for: .normal)
+        button.setTitle(isCard ? nil : category.displayName, for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
         button.titleLabel?.lineBreakMode = .byTruncatingTail
         button.setTitleColor(selected ? .label : .label.withAlphaComponent(0.88), for: .normal)
-        button.accessibilityLabel = category.name
+        button.accessibilityLabel = category.displayName
         button.accessibilityHint = "长按打开历史操作"
         button.accessibilityTraits = selected ? [.button, .selected] : .button
-        button.accessibilityIdentifier = (isCard ? "folder-" : "tab-") + (category.id.isEmpty ? "ordinary" : category.id)
+        button.accessibilityIdentifier = (isCard ? "folder-" : "tab-") + category.id
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
         guard case .strip(let height, let maximumWidth) = layout else {
             return proposal.replacingUnspecifiedDimensions()
         }
-        let title = category.name as NSString
+        let title = category.displayName as NSString
         let font = UIFont.systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
         let limit = max(1, min(maximumWidth, proposal.width ?? maximumWidth))
@@ -103,7 +103,7 @@ struct CategoryCard: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(verbatim: category.name)
+            Text(verbatim: category.displayName)
                 .font(.system(size: fontSize, weight: selected ? .medium : .regular))
                 .foregroundStyle(.primary).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

@@ -5,6 +5,8 @@ One SQLite connection serves a keyboard appearance. Old installations may first 
 ## Decisions
 
 - Store named categories and their memberships in additive tables. An item without a membership belongs to ordinary history. Keep capture identity and recency independent of filing.
+- Use a virtual All tab (全部). Read the filing ID alongside each preview so the opening page, subsequent pages and filing picker agree on membership. Changing a folder never duplicates the underlying record.
+- Treat an empty clipboard, provider list or representation as an idle capture. Leave the durable copy event available for a later representation and clear stale capture feedback independently of storage errors.
 - Count a retention day as 86,400 seconds from the last genuine copy. Exclude expired ordinary rows on read-only pages as well as during writable pruning. Filed and pinned items remain available.
 - In the first writable transaction, migrate a version-zero database to a three-day window, prune using its existing pins and filing, and advance the database version. A read-only connection uses the same effective window until migration and observes later manual choices.
 - Journal inverse operations inside the same SQLite transaction as each user action. Use connection-local temporary storage for deleted bodies and metadata so an image batch need not be materialized in Swift. Discard the undo session when the keyboard disappears. Automatic capture and background pruning do not create undo steps.

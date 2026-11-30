@@ -12,7 +12,7 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(predicate(), file: file, line: line)
     }
 
-    func testSwitchKeepsOrdinaryPreviewAndFirstTapWhileNewConnectionOpens() async throws {
+    func testSwitchKeepsAllPreviewAndFirstTapWhileNewConnectionOpens() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let seed = try HistoryStore(directory: directory)
         try await seed.observe(.text("第一条"), stamp: .init(boot: 1, count: 1), replacing: nil)
@@ -77,7 +77,7 @@ final class SessionTests: XCTestCase {
         let pinned = try XCTUnwrap(all.first { $0.preview == "置顶" })
         try await store.organize(.move(filed.id, to: "work"))
         try await store.organize(.pin(pinned.id, true))
-        let expected = ["置顶", "第二条", "第一条"]
+        let expected = ["置顶", "第二条", "第一条", "归档"]
         let writerGate = AsyncStream<Void>.makeStream()
         var attempts = 0
         let session = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in
@@ -90,7 +90,7 @@ final class SessionTests: XCTestCase {
 
         session.start(fullAccess: true, captureEnabled: false)
         XCTAssertEqual(session.rows.map(\.preview), expected)
-        XCTAssertEqual(session.categories.map(\.name), ["普通", "工作", "常用"])
+        XCTAssertEqual(session.categories.map(\.name), ["全部", "工作", "常用"])
         XCTAssertEqual(session.entryPhase, .history)
         XCTAssertFalse(session.loaded)
         var visiblePages = [[String]](), phases = [KeyboardEntryPhase]()
@@ -108,17 +108,21 @@ final class SessionTests: XCTestCase {
         try await eventually { session.loaded }
         XCTAssertTrue(visiblePages.allSatisfy { $0 == expected })
         XCTAssertTrue(phases.allSatisfy { $0 == .history })
+        session.suspendForSwitch()
+        session.finishDisappearance()
+        session.start(fullAccess: true, captureEnabled: false)
+        XCTAssertEqual(session.rows.map(\.preview), expected)
         session.stop()
         XCTAssertTrue(session.rows.isEmpty)
         try await store.delete(pinned.id)
         session.start(fullAccess: true, captureEnabled: false)
-        XCTAssertEqual(session.rows.map(\.preview), ["第二条", "第一条"])
+        XCTAssertEqual(session.rows.map(\.preview), ["第二条", "第一条", "归档"])
     }
 
     func testSwitchDropsFiledOrRevokedPreviewAndWaitsForTheActualCategoryPage() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let seed = try HistoryStore(directory: directory)
-        try await seed.observe(.text("只在工作分类"), stamp: .init(boot: 1, count: 1), replacing: nil)
+        try await seed.observe(.text("工作备忘"), stamp: .init(boot: 1, count: 1), replacing: nil)
         let page = try await seed.page()
         let row = try XCTUnwrap(page.first)
         try await seed.organize(.move(row.id, to: "work"))
@@ -134,18 +138,18 @@ final class SessionTests: XCTestCase {
         session.start(fullAccess: true, captureEnabled: false)
         try await eventually { session.loaded }
         session.selectCategory("work")
-        try await eventually { session.rows.first == row }
+        try await eventually { session.loaded && session.rows.first?.categoryID == "work" }
         session.suspendForSwitch()
-        XCTAssertEqual(session.rows, [row])
+        XCTAssertEqual(session.rows.map(\.id), [row.id])
         session.finishDisappearance()
         XCTAssertTrue(session.rows.isEmpty)
         session.start(fullAccess: true, captureEnabled: false)
         try await eventually { session.loaded }
-        XCTAssertEqual(session.category, ClipCategory.ordinary.id)
-        XCTAssertTrue(session.rows.isEmpty)
+        XCTAssertEqual(session.category, ClipCategory.all.id)
+        XCTAssertEqual(session.rows.map(\.id), [row.id])
         let previous = try await seed.state().event
-        try await seed.observe(.text("普通记录"), stamp: .init(boot: 1, count: 2), replacing: previous)
-        try await eventually { !session.rows.isEmpty }
+        try await seed.observe(.text("新记录"), stamp: .init(boot: 1, count: 2), replacing: previous)
+        try await eventually { session.rows.count == 2 }
         session.suspendForSwitch()
         session.start(fullAccess: false, captureEnabled: false)
         XCTAssertEqual(session.entryPhase, .preparing)
@@ -222,6 +226,45 @@ final class SessionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(1250))
         let afterEmptyProbe = try await store.state().event
         XCTAssertEqual(afterEmptyProbe, lastCopy)
+        XCTAssertNil(session.captureError)
+        XCTAssertEqual(session.rows.first?.preview, "while inactive")
+    }
+
+    func testEmptyAndPendingPasteboardsClearReadErrorsWithoutConsumingTheCopy() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try HistoryStore(directory: directory)
+        let board = UIPasteboard.general
+        board.items = []
+        try await eventually { !SystemPasteboard.hasCaptureContent }
+        let denied = NSItemProvider()
+        denied.registerDataRepresentation(forTypeIdentifier: "public.utf8-plain-text", visibility: .all) { complete in
+            complete(nil, CocoaError(.fileReadNoPermission))
+            return nil
+        }
+        var providers = [denied], probes = 0
+        let session = ClipboardSession(pasteboardProviders: { probes += 1; return providers }, open: { _ in store })
+        defer { session.stop(); try? FileManager.default.removeItem(at: directory) }
+        session.start(fullAccess: true)
+        try await eventually { session.loaded && !session.checkingInitialPasteboard }
+        XCTAssertTrue(session.rows.isEmpty)
+        XCTAssertNil(session.message)
+        XCTAssertNil(session.captureError)
+        board.string = "待载入"
+        try await eventually { session.captureError != nil }
+        board.items = []
+        try await eventually { !SystemPasteboard.hasCaptureContent && session.captureError == nil }
+        providers = [NSItemProvider()]
+        let before = probes
+        board.string = "下一条"
+        try await eventually { probes > before }
+        let pendingStamp = SystemPasteboard.stamp
+        let event = try await store.state().event
+        XCTAssertNil(event)
+        XCTAssertNil(session.captureError)
+        providers = [NSItemProvider(object: "下一条" as NSString)]
+        try await eventually { session.rows.map(\.preview) == ["下一条"] }
+        let captured = try await store.state().event
+        XCTAssertEqual(captured?.stamp, pendingStamp)
     }
 
     func testResumingRechecksTheContentsOfAnAlreadySeenPasteCount() async throws {

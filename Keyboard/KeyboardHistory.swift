@@ -28,11 +28,11 @@ struct KeyboardHistory: View {
                     VStack(spacing: 8) {
                         let existing = session.categories.first { $0.id == request.category.id }
                         if request.operation == .rename, let existing {
-                            Text("将「" + existing.name + "」改为「" + request.category.name + "」").font(.headline).lineLimit(3)
+                            Text("将「" + existing.displayName + "」改为「" + request.category.displayName + "」").font(.headline).lineLimit(3)
                         } else if request.operation == .remove, let existing {
-                            Text("删除「" + existing.name + "」").font(.headline).lineLimit(2)
+                            Text("删除「" + existing.displayName + "」").font(.headline).lineLimit(2)
                         } else { Text(request.title).font(.headline).lineLimit(2) }
-                        if request.operation == .remove { note("其中的记录将移回「普通」。") }
+                        if request.operation == .remove { note("移出分类后，未置顶的记录按历史保留期限清理。") }
                         if let message = session.message { note(message) }
                         if !session.fullAccess { note("请在键盘设置中允许完全访问，然后重试。") }
                         Button("应用分类更改") { feedback(); applyCategory(request) }
@@ -75,7 +75,7 @@ struct KeyboardHistory: View {
         }
         .onChange(of: presentation.appearanceID) { _, _ in panel = .history }
         .onChange(of: session.fullAccess) { _, access in if !access { panel = .history } }
-        .onChange(of: session.message) { _, message in
+        .onChange(of: session.message ?? session.captureError) { _, message in
             if let message { UIAccessibility.post(notification: .announcement, argument: message) }
         }
     }
@@ -129,7 +129,7 @@ struct KeyboardHistory: View {
                         }.id(group.id)
                 }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
             }.onAppear {
-                if session.category != ClipCategory.ordinary.id { scroll.scrollTo(session.category, anchor: .center) }
+                if session.category != ClipCategory.all.id { scroll.scrollTo(session.category, anchor: .center) }
             }
         }
     }
@@ -144,7 +144,7 @@ struct KeyboardHistory: View {
         case .history:
             history(rowHeight: rowHeight).overlay {
                 if session.rows.isEmpty {
-                    if let message = session.message { note(message) }
+                    if let message = session.message ?? session.captureError { note(message) }
                     else if session.entryPhase == .unavailable && !session.fullAccess {
                         note("打开「允许完全访问」可记录新内容。")
                     } else if session.entryPhase == .history && !session.checkingInitialPasteboard {
@@ -157,7 +157,7 @@ struct KeyboardHistory: View {
                 HStack(spacing: 20) {
                     Button("撤销上一步") { feedback(); session.undo(); panel = .history }
                         .disabled(!session.fullAccess || !session.undoAvailable).accessibilityIdentifier("undoHistory")
-                    Button("清空普通记录") { feedback(); requestClear() }
+                    Button("清理未归档记录") { feedback(); requestClear() }
                         .disabled(!session.fullAccess || session.ordinaryCount == 0).accessibilityIdentifier("clearHistory")
                 }
                 Button("取消") { panel = .history }.accessibilityIdentifier("cancelActions")
@@ -165,7 +165,7 @@ struct KeyboardHistory: View {
         case .categories, .file: EmptyView()
         case .clear:
             VStack(spacing: 6) {
-                Text("清空「普通」里的 \(session.ordinaryCount) 条未置顶记录？")
+                Text("清空 \(session.ordinaryCount) 条未归档、未置顶的记录？")
                     .font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
                 HStack(spacing: 18) {
                     Button("取消") { panel = .history }.foregroundStyle(.primary).accessibilityIdentifier("cancelClear")
@@ -178,8 +178,9 @@ struct KeyboardHistory: View {
 
     private func categoryList(_ row: ClipRow) -> some View {
         let recentIDs = (try? JSONDecoder().decode([String].self, from: recentFiling)) ?? []
-        let recent = recentIDs.compactMap { id in session.categories.first { $0.id == id && id != session.category } }
-        let others = session.categories.filter { group in !recent.contains(group) }
+        let folders = session.categories.filter { $0.id != ClipCategory.all.id }
+        let recent = recentIDs.compactMap { id in folders.first { $0.id == id && id != row.categoryID } }
+        let others = folders.filter { group in !recent.contains(group) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if !recent.isEmpty {
@@ -187,6 +188,15 @@ struct KeyboardHistory: View {
                     folderGrid(recent, filing: row)
                 }
                 folderGrid(others, filing: row)
+                if row.categoryID != nil {
+                    Button("移出分类") {
+                        feedback()
+                        session.perform(.move(row.id, to: ClipCategory.unfiledID))
+                        panel = .history
+                    }.controlSize(.large).accessibilityIdentifier("unfileRecord")
+                } else if folders.isEmpty {
+                    note("可在主 App 的「分类管理」中新建分类。")
+                }
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
         }
     }
@@ -201,9 +211,9 @@ struct KeyboardHistory: View {
                 if let data = try? JSONEncoder().encode(Array(recent.prefix(3))) { recentFiling = data }
                 panel = .history
             } label: {
-                CategoryCard(category: category, selected: category.id == session.category)
-            }.buttonStyle(.plain).disabled(category.id == session.category)
-                .accessibilityIdentifier("folder-" + (category.id.isEmpty ? "ordinary" : category.id))
+                CategoryCard(category: category, selected: category.id == row.categoryID)
+            }.buttonStyle(.plain).disabled(category.id == row.categoryID)
+                .accessibilityIdentifier("folder-" + category.id)
         }
     }
 
@@ -269,7 +279,7 @@ struct KeyboardHistory: View {
                     Task { await session.edit { try await $0.retention(days) } }
                 })) { ForEach(HistorySettings.durations, id: \.self) { days in Text("\(days) 天").tag(days) } }
                     .pickerStyle(.segmented).accessibilityIdentifier("retentionDays").disabled(!session.fullAccess || !session.loaded)
-                Text("普通记录从最近一次复制起计时。置顶和已归类的记录长期保留。")
+                Text("未归档记录从最近一次复制起计时。置顶和已归类的记录长期保留。")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("插入后自动切换键盘", isOn: Binding(get: { session.settings.autoSwitch }, set: { enabled in
                     Task { await session.edit { try await $0.autoSwitch(enabled) } }

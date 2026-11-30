@@ -83,9 +83,9 @@ final class KeyboardUpgradeTests: XCTestCase {
             try db.execute("PRAGMA user_version = 0")
         }
         let reader = try HistoryStore(directory: directory, readOnly: true)
-        let readPage = try await reader.categoryPage(since: -1, category: "", limit: 60)
+        let readPage = try await reader.categoryPage(since: -1, category: ClipCategory.all.id, limit: 60)
         XCTAssertEqual(readPage.0.settings.retention, 3)
-        XCTAssertEqual(try XCTUnwrap(readPage.1).rows.map(\.preview), ["置顶", "今天"])
+        XCTAssertEqual(try XCTUnwrap(readPage.1).rows.map(\.preview), ["置顶", "今天", "已归类"])
         let original = try await reader.body(expiredID)
         XCTAssertEqual(original.data, image.body.data)
 
