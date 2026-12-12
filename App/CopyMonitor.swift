@@ -100,6 +100,8 @@ private enum MonitorError: LocalizedError {
     }
     private let source = CopyEventSource()
     private var location: CLLocationManager?
+    private var liveSession: MonitorLiveSession?
+    private var endingActivity: Task<Void, Never>?
     private let notifications = UNUserNotificationCenter.current()
     private var run = UUID()
     private var signals = CopySignals()
@@ -118,6 +120,15 @@ private enum MonitorError: LocalizedError {
     @Published private(set) var manual = UserDefaults.standard.bool(forKey: manualKey)
     let local = (try? HistoryContainer.url()) == nil
 
+    #if DEBUG && targetEnvironment(simulator)
+    @Published var controlTrace = ""
+    func recordControlState(_ reply: String) {
+        guard ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"] != nil else { return }
+        let state = UIApplication.shared.applicationState == .background ? "background" : "foreground"
+        controlTrace += state + "/" + reply + "|"
+    }
+    #endif
+
     override init() {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(locked),
@@ -131,6 +142,94 @@ private enum MonitorError: LocalizedError {
         manual = enabled
         UserDefaults.standard.set(enabled, forKey: Self.manualKey)
         problem = nil
+    }
+
+    // Background-only control. Never queue a deferred foreground start, ask for
+    // user permissions, or navigate to a view from this path.
+    func toggleFromShortcut() async -> String {
+        if control == .stop {
+            stop()
+            await endingActivity?.value
+            return "复制监听已停止。"
+        }
+        // If iOS killed the host but left its visible indicator, the next
+        // tap means stop. Do not restart monitoring behind an old indicator.
+        if MonitorLiveSession.hasIndicator {
+            await MonitorLiveSession.endOrphans()
+            return "上次监听已结束，已关闭实时活动。"
+        }
+        guard #available(iOS 27.0, *) else { return "后台复制监听需要 iOS 27。" }
+        switch control {
+        case .stop: return "监听状态已改变，请重试。"
+        case .permission: return "请先在 Clipboard 允许快捷指令开启监听。"
+        case .manual: return "请先关闭「单独允许快捷指令存入」。"
+        case .start: break
+        }
+
+        let cycle = run
+        problem = nil
+        starting = true
+        let message = await beginLiveSession(cycle: cycle)
+        guard cycle == run else {
+            let reason = problem ?? "已取消开启。"
+            await endingActivity?.value
+            return reason
+        }
+        if let message {
+            stop(message)
+            await endingActivity?.value
+            return message
+        }
+        return "复制监听已开启。再次运行可停止。"
+    }
+
+    private func beginLiveSession(cycle: UUID) async -> String? {
+        let settings = await notifications.notificationSettings()
+        guard cycle == run, starting, permitsControl, !Task.isCancelled else { return "已取消开启。" }
+        guard UIApplication.shared.isProtectedDataAvailable else { return "请先解锁设备。" }
+        let simulated: Bool
+        #if DEBUG && targetEnvironment(simulator)
+        simulated = MonitorLiveSession.simulatedUpdates
+        #else
+        simulated = false
+        #endif
+        if !simulated {
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                return "请先在 Clipboard 开启一次监听，并允许发送通知。"
+            }
+            switch CLLocationManager().authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse: break
+            default: return "请先在 Clipboard 授权使用 App 期间定位。"
+            }
+        }
+        guard MonitorLiveSession.allowed else { return "请在系统设置中允许 Clipboard 实时活动。" }
+        let session: MonitorLiveSession
+        do { session = try MonitorLiveSession() }
+        catch { return "实时活动未能启动，请检查权限与重签时保留的扩展。" }
+        liveSession = session
+        session.observe { [weak self] message in
+            guard let self, self.run == cycle else { return }
+            self.stop(message)
+        }
+
+        // Do not report success merely because Activity.request succeeded.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !session.ready {
+            guard run == cycle, starting, permitsControl, !Task.isCancelled else { return "已取消开启。" }
+            if ContinuousClock.now >= deadline {
+                return session.notInUse ? "系统不允许本次后台定位，未开启监听。" : "后台定位未能及时启动，未开启监听。"
+            }
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return "已取消开启。" }
+        }
+        guard run == cycle, starting, permitsControl, !Task.isCancelled,
+              UIApplication.shared.isProtectedDataAvailable else { return "已取消开启。" }
+        do {
+            if !simulated { try registerEvents(cycle: cycle) }
+        } catch { return error.localizedDescription }
+        beginCollection()
+        await session.markRunning()
+        return nil
     }
 
     func start() async {
@@ -162,19 +261,25 @@ private enum MonitorError: LocalizedError {
         default: stop("未获定位授权。可以在设置中允许使用 App 期间定位，或单独使用快捷指令。"); return
         }
         guard starting, UIApplication.shared.applicationState == .active else { return }
-        let cycle = run
-        do {
-            try source.start { [weak self] in
-                guard let self, self.run == cycle, UIApplication.shared.applicationState == .background else { return }
-                self.signal()
-            }
-        } catch { stop(error.localizedDescription); return }
+        do { try registerEvents(cycle: run) }
+        catch { stop(error.localizedDescription); return }
         manager.desiredAccuracy = kCLLocationAccuracyReduced
         manager.distanceFilter = CLLocationDistanceMax
         manager.showsBackgroundLocationIndicator = true
         manager.pausesLocationUpdatesAutomatically = false
         manager.allowsBackgroundLocationUpdates = true
         manager.startUpdatingLocation()
+        beginCollection()
+    }
+
+    private func registerEvents(cycle: UUID) throws {
+        try source.start { [weak self] in
+            guard let self, self.run == cycle, UIApplication.shared.applicationState == .background else { return }
+            self.signal()
+        }
+    }
+
+    private func beginCollection() {
         progress = MonitorProgress()
         detected = 0
         testResult = nil
@@ -223,6 +328,10 @@ private enum MonitorError: LocalizedError {
         running = false
         starting = false
         source.stop()
+        if let session = liveSession {
+            liveSession = nil
+            endingActivity = session.close()
+        }
         location?.stopUpdatingLocation()
         location?.allowsBackgroundLocationUpdates = false
         location?.delegate = nil

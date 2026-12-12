@@ -15,6 +15,11 @@ struct KeyboardSetupView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if !monitor.controlTrace.isEmpty {
+                        Text(monitor.controlTrace).accessibilityIdentifier("controlTrace")
+                    }
+                    #endif
                     VStack(alignment: .leading, spacing: 15) {
                         Label("启用键盘", systemImage: "keyboard").font(.title3.bold())
                         Text("在「设置」→「通用」→「键盘」→「键盘」中添加 Clipboard，再打开「允许完全访问」。")

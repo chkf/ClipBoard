@@ -32,6 +32,8 @@ for mode in local resign; do
   while IFS= read -r -d '' library; do
     codesign --force --sign - --timestamp=none "$library"
   done < <(find "$app" -depth \( -name '*.dylib' -o -name '*.framework' \) -print0)
+  # The status widget needs neither app groups nor clipboard access.
+  codesign --force --sign - --timestamp=none "$app/PlugIns/ClipboardStatus.appex"
   for bundle in "$keyboard" "$app"; do
     codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$entitlements" "$bundle"
   done

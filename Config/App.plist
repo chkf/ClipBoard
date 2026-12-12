@@ -11,6 +11,7 @@
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>ClipboardAppGroup</key><string>$(CLIPBOARD_APP_GROUP)</string>
+  <key>NSSupportsLiveActivities</key><true/>
   <key>UIBackgroundModes</key><array><string>location</string></array>
   <key>NSLocationWhenInUseUsageDescription</key><string>仅在你主动开启复制监听时，用定位会话维持后台运行。Clipboard 不读取、保存或上传坐标。停止监听即关闭定位会话。</string>
   <key>NSLocationDefaultAccuracyReduced</key><true/>
