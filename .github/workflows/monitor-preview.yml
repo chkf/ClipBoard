@@ -1,0 +1,20 @@
+name: Check iOS 27 shortcut testing support
+on:
+  push:
+    branches: ['preview/1.5.0-monitor.3']
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - name: Check available simulators and AppIntentsTesting declarations
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          command -v xcodegen || true
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          platform=$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
+          find "$sdk/System/Library/Frameworks" "$platform/Developer/Library/Frameworks" -name 'arm64-apple-ios-simulator.swiftinterface' -path '*/AppIntentsTesting.framework/*' -exec grep -E ' (IntentDefinitions|intents:|intent:|subscript|init\(bundleIdentifier:|func run\(|func makeIntent\(|struct AppIntentDefinition|struct ResolvedIntentResult)' {} \; || true
+          xcrun simctl list devices available | grep -E 'iPhone 17|iOS 27'
