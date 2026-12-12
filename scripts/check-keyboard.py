@@ -28,6 +28,7 @@ class Glyph:
         self.stride = stride
         self.x, self.y, self.width, self.height = box
         patch = self.patch(gray, 0)
+        self.reference_patch = patch
         bg = median(patch)
         bright = max(patch) - bg > bg - min(patch)
         contrast = max(max(patch) - bg, bg - min(patch))
@@ -41,6 +42,20 @@ class Glyph:
                        max(y for _, y in points) - min(y for _, y in points) + 1)
         self.reference = int.from_bytes(ink, "big")
         self.bits = self.reference.bit_count()
+
+    def correlation(self, gray, dy):
+        # The keyboard backdrop can change luminance while the system blends
+        # the two input modes. Compare the actual glyph at the same coordinates,
+        # independently of any overall change in background brightness.
+        a, b = self.reference_patch, self.patch(gray, dy)
+        n = len(a)
+        sa, sb = sum(a), sum(b)
+        va = n * sum(x*x for x in a) - sa*sa
+        vb = n * sum(y*y for y in b) - sb*sb
+        if not va or not vb:
+            return 0, 0
+        covariance = n * sum(x*y for x, y in zip(a, b)) - sa*sb
+        return covariance / (va * vb) ** .5, (vb/va) ** .5
 
     def patch(self, gray, dy):
         return b"".join(gray[(y + dy) * self.stride + self.x:(y + dy) * self.stride + self.x + self.width]
@@ -137,7 +152,17 @@ class Handoff:
                 raise ValueError(f"Visible keyboard lost its category on frame {number}")
             if "notice" in surface.rect:
                 if surface.notice.score(gray, dy) < .56:
-                    raise ValueError(f"Empty notice missing on frame {number}, shift {dy}")
+                    # A low absolute score alone cannot separate a backdrop fade
+                    # from a missing notice. Require a high-contrast match to the
+                    # same glyphs, never a free search over rows or offsets.
+                    correlation, ratio = surface.notice.correlation(gray, dy)
+                    patch = surface.notice.patch(gray, dy)
+                    contrast = max(patch) - min(patch)
+                    if self.first is not None or correlation < .88 or ratio < .50 or contrast < 45:
+                        raise ValueError(f"Empty notice missing on frame {number}, shift {dy}, "
+                                         f"correlation={correlation:.3f}, contrast ratio={ratio:.3f}, range={contrast}")
+                    print(f"Verified notice on first blended frame {number} with the same glyphs: correlation={correlation:.3f}, "
+                          f"contrast ratio={ratio:.3f}, range={contrast}", flush=True)
             elif any(glyph.score(gray, dy) < .56 for glyph in (surface.first_row, surface.second_row)):
                 raise ValueError(f"Visible keyboard lost a record on frame {number}")
             if self.first is None:
@@ -159,6 +184,15 @@ class Handoff:
                 raise ValueError(f"Empty keyboard between the native keys and Clipboard on frame {number}")
 
 
+def marker_present(frame, p, width, color):
+    for dy in (0, 2, 4):
+        for dx in (-20, -10, 0, 10, 20):
+            at = p + 3 * (dy * width + dx)
+            if any(abs(frame[at+i] - (255 if bit else 0)) > 65 for i, bit in enumerate(color)):
+                return False
+    return True
+
+
 def inspect_recording(video, surface, native, empty):
     w, h = surface.width, surface.height
     decoder = subprocess.Popen(["ffmpeg", "-v", "error", "-i", video, "-an", "-vf",
@@ -178,7 +212,9 @@ def inspect_recording(video, surface, native, empty):
                 if max(frame[p:p+3]) < 200 or min(frame[p:p+3]) > 60:
                     continue
                 color = tuple(c > 180 for c in frame[p:p+3])
-                if color in tracks and all(abs(frame[p+i] - frame[p+i-24*3]) < 30 for i in range(3)):
+                # The fixture paints a solid 54 x 8 pt band. A battery icon or
+                # two unrelated green pixels must not start the second pass.
+                if color in tracks and marker_present(frame, p, w, color):
                     track = tracks[color]
                     try:
                         track.observe(frame, number)
@@ -251,6 +287,33 @@ def motion(directory, video, preview):
             raise
     else:
         raise ValueError("The detector accepted a single missing empty notice")
+    # Also reject loss on the very first Clipboard frame, including a patch
+    # with all of the original contrast but the wrong letter positions.
+    reversed_ink = bytearray(empty.rgb)
+    for y in range(glyph.y, glyph.y + glyph.height):
+        p = (y * empty.width + glyph.x) * 3
+        row = empty.rgb[p:p+glyph.width*3]
+        reversed_ink[p:p+glyph.width*3] = b"".join(row[q:q+3] for q in range(len(row)-3, -1, -3))
+    # Make sure that the marker test excludes a pair of isolated pixels.
+    band = bytearray(100 * 8 * 3)
+    green = bytes([0, 255, 0])
+    for x in (26, 50):
+        band[x*3:x*3+3] = green
+    if marker_present(band, 50 * 3, 100, (False, True, False)):
+        raise ValueError("Two stray pixels marked a keyboard switch")
+    for y in range(8):
+        start = (100 * y + 23) * 3
+        band[start:start+54*3] = green * 54
+    if not marker_present(band, 50 * 3, 100, (False, True, False)):
+        raise ValueError("The 54 pt fixture stripe was not detected")
+    for missing in (erased, reversed_ink):
+        try:
+            Handoff(empty, native).observe(missing, 1)
+        except ValueError as error:
+            if "Empty notice missing" not in str(error):
+                raise
+        else:
+            raise ValueError("The first frame was accepted without the correct notice")
     print("Detected a single missing empty notice with the category still visible", flush=True)
     tracks = inspect_recording(video, surface, native, empty)
     frames = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
