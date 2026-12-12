@@ -340,6 +340,41 @@ final class ClipboardUITests: XCTestCase {
             "row": short.frame, "secondRow": earlier.frame
         ], panelTop: CGFloat(samples[2]))
         fixture.buttons["Finish measurement"].tap()
+
+        // Clear only the simulator fixture's ordinary records, then use the
+        // system globe in the same field. Don't reopen the app or force an IME.
+        fixture.buttons["Clear system clipboard"].tap()
+        XCTAssertTrue(fixture.staticTexts["copyStatus"].wait(for: \.label, toEqual: "Clipboard cleared", timeout: 5))
+        openActions(in: fixture)
+        tapKeyboard(fixture.buttons["clearHistory"], in: fixture)
+        tapKeyboard(fixture.buttons["confirmClear"], in: fixture)
+        let empty = label("暂无历史记录", in: fixture)
+        XCTAssertTrue(waitFor(empty), fixture.debugDescription)
+        let globe = systemSwitchKey(in: fixture)
+        for pass in 1...2 {
+            XCTAssertTrue(globe.waitForExistence(timeout: 5))
+            globe.tap()
+            XCTAssertTrue(empty.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(englishKey.waitForExistence(timeout: 8), fixture.debugDescription)
+            fixture.buttons["Track keyboard"].tap()
+            XCTAssertTrue(globe.waitForExistence(timeout: 5))
+            globe.tap()
+            XCTAssertTrue(waitFor(empty), fixture.debugDescription)
+            if pass == 1 {
+                screenshot("EmptyMotionReference", in: fixture)
+                attachGeometry("EmptyMotionGeometry", in: fixture, fields: [
+                    "notice": empty.frame, "arrow": fixture.buttons["expandCategories"].frame,
+                    "category": fixture.buttons["tab-all"].frame
+                ], panelTop: CGFloat(samples[2]))
+            } else {
+                try await Task.sleep(for: .seconds(1))
+                XCTAssertTrue(empty.exists)
+            }
+            fixture.buttons["Finish measurement"].tap()
+        }
+        copyInFixture("second")
+        XCTAssertTrue(waitFor(short))
+        XCTAssertFalse(empty.exists)
     }
 
     func testHistoryManagementAndFullWidthRowsAcrossHosts() throws {
@@ -515,6 +550,69 @@ final class ClipboardUITests: XCTestCase {
         tapSwitch(haptics)
         XCTAssertTrue(app.buttons["3 天"].isSelected)
         app.buttons["finishTrial"].tap()
+    }
+
+    // Exercise the actual intent and keyboard without pretending the simulator
+    // supplied iOS 27 notifications. The system clipboard is empty on entry.
+    func testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard() {
+        enableKeyboard()
+        fixture.launchArguments = ["-TestEmptyPasteboard"]
+        fixture.launch()
+        copyInFixture("second")
+        fixture.buttons["Clear system clipboard"].tap()
+        XCTAssertTrue(fixture.staticTexts["copyStatus"].wait(for: \.label, toEqual: "Clipboard cleared", timeout: 8))
+        app.terminate()
+        let prefix = "CI-" + String(UUID().uuidString.prefix(5)) + "-"
+        app.launchEnvironment["CLIPBOARD_TEST_BATCH"] = prefix
+        app.launch()
+        app.buttons["monitorSettings"].tap()
+        let saved = app.staticTexts["savedCount"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
+        let deliver = app.buttons["deliverCopies"]
+        let usesLocalInbox = deliver.exists
+        if usesLocalInbox {
+            deliver.tap()
+            let receive = app.buttons["receiveBatch"]
+            selectClipboard(in: app, expecting: receive)
+            XCTAssertTrue(receive.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            receive.tap()
+            let confirm = app.buttons["approveLocalReceiver"]
+            if confirm.waitForExistence(timeout: 4) { confirm.tap() }
+            XCTAssertTrue(app.navigationBars["存入键盘"].waitForNonExistence(timeout: 15), app.debugDescription)
+        }
+        fixture.activate()
+        let input = fixture.textViews["input"]
+        input.tap()
+        let keys = ["C","B","A"].map { historyKey(prefix + $0, in: fixture) }
+        selectClipboard(in: fixture, expecting: keys[0])
+        for key in keys { XCTAssertTrue(waitFor(key), fixture.debugDescription) }
+        XCTAssertLessThan(keys[0].frame.midY, keys[1].frame.midY)
+        XCTAssertLessThan(keys[1].frame.midY, keys[2].frame.midY)
+        screenshot("ShortcutBatch", in: fixture)
+        tapKeyboard(keys[2], in: fixture)
+        XCTAssertEqual(input.value as? String, prefix + "A", fixture.debugDescription)
+
+        // A second batch must arrive without the user tapping delivery again.
+        if usesLocalInbox {
+            fixture.terminate()
+            app.terminate()
+            let next = "Auto-" + String(UUID().uuidString.prefix(5)) + "-"
+            app.launchEnvironment["CLIPBOARD_TEST_BATCH"] = next
+            app.launch()
+            app.buttons["monitorSettings"].tap()
+            XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
+            fixture.launch()
+            fixture.textViews["input"].tap()
+            let first = historyKey(next + "A", in: fixture)
+            selectClipboard(in: fixture, expecting: first)
+            for suffix in ["B", "C"] {
+                XCTAssertTrue(waitFor(historyKey(next + suffix, in: fixture)), fixture.debugDescription)
+            }
+            screenshot("AutomaticLocalDelivery", in: fixture)
+            tapKeyboard(first, in: fixture)
+            XCTAssertEqual(input.value as? String, next + "A", fixture.debugDescription)
+        }
     }
 
     func testManageCategoryFromContainingApp() {

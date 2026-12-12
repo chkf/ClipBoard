@@ -18,7 +18,7 @@ targets:
   Clipboard:
     type: application
     platform: iOS
-    sources: [App, Shared/ClipboardInputMode.swift, Shared/CategoryRequest.swift, Shared/HistoryContainer.swift, Shared/Database.swift, Shared/History.swift, Shared/HistoryOrganization.swift, Resources]
+    sources: [App, Shared/ClipboardInputMode.swift, Shared/CategoryRequest.swift, Shared/HistoryContainer.swift, Shared/Database.swift, Shared/History.swift, Shared/HistoryOrganization.swift, Shared/CopySignals.swift, Shared/CaptureMirror.swift, Shared/CaptureLink.swift, Shared/Pasteboard.swift, Shared/ImageContent.swift, Resources]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CLIPBOARD_BUNDLE_ID)

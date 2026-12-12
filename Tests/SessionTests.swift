@@ -63,6 +63,88 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(session.rows.isEmpty)
     }
 
+    func testEmptyPageStaysVisibleAcrossSwitchAndControllerReplacement() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try HistoryStore(directory: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        UIPasteboard.general.items = []
+        try await eventually { !SystemPasteboard.hasCaptureContent }
+
+        for _ in 0..<2 {
+            let gate = AsyncStream<Void>.makeStream()
+            let session = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) },
+                                           open: { _ in
+                for await _ in gate.stream {}
+                return store
+            })
+            defer { gate.continuation.finish(); session.stop() }
+            XCTAssertNil(session.emptyHistoryNotice, "An unknown page is not empty")
+            session.preparePreview(fullAccess: true)
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            XCTAssertNil(session.store)
+            XCTAssertFalse(session.loaded)
+            session.start(fullAccess: true)
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            XCTAssertFalse(session.loaded)
+            gate.continuation.finish()
+            try await eventually { session.loaded }
+            session.suspendForSwitch()
+            session.finishDisappearance()
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            session.start(fullAccess: true)
+            XCTAssertFalse(session.loaded)
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            try await eventually { session.loaded }
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            session.stop(keepingEmptyNotice: true)
+            session.finishDisappearance()
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            XCTAssertFalse(session.fullAccess)
+            XCTAssertNil(session.store)
+            session.start(fullAccess: true)
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+        }
+    }
+
+    func testClearingRowsInvalidatesHiddenControllerBeforeItReappears() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HistoryStore(directory: directory)
+        try await store.observe(.text("old first frame"), stamp: .init(boot: 1, count: 1), replacing: nil)
+        let hidden = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in store })
+        let active = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in store })
+        defer { hidden.stop(); active.stop() }
+        hidden.start(fullAccess: true, captureEnabled: false)
+        try await eventually { hidden.loaded && hidden.rows.count == 1 }
+        hidden.suspendForSwitch()
+        hidden.finishDisappearance()
+        var renders = 0
+        hidden.layoutAfterInvalidation = { renders += 1 }
+        active.start(fullAccess: true, captureEnabled: false)
+        try await eventually { active.loaded }
+        active.perform(.clearOrdinary)
+        try await eventually { active.rows.isEmpty && renders == 1 }
+        XCTAssertFalse(hidden.active)
+        XCTAssertNil(hidden.store)
+        XCTAssertEqual(hidden.emptyHistoryNotice, "暂无历史记录")
+        XCTAssertTrue(hidden.rows.isEmpty)
+    }
+
+    func testDormantControllerDoesNotDisplayRowsClearedByAnotherController() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HistoryStore(directory: directory)
+        try await store.observe(.text("removed on a different controller"), stamp: .init(boot: 1, count: 1), replacing: nil)
+        let session = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in store })
+        defer { session.stop() }
+        session.preparePreview(fullAccess: true)
+        XCTAssertEqual(session.rows.count, 1)
+        try await store.organize(.clearOrdinary)
+        session.start(fullAccess: true)
+        XCTAssertTrue(session.rows.isEmpty)
+        XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+    }
+
     func testNewControllerShowsItsStoredFirstFrameThroughBusyAndDelayedReopen() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try HistoryStore(directory: directory)
@@ -94,8 +176,12 @@ final class SessionTests: XCTestCase {
         })
         defer { writerGate.continuation.finish(); session.stop(); try? FileManager.default.removeItem(at: directory) }
 
+        session.preparePreview(fullAccess: true)
+        XCTAssertEqual(session.rows.map(\.preview), expected)
+        XCTAssertNil(session.store)
         session.start(fullAccess: true, captureEnabled: false)
         XCTAssertEqual(session.rows.map(\.preview), expected)
+        XCTAssertNil(session.emptyHistoryNotice)
         XCTAssertEqual(session.categories.map(\.name), ["全部", "工作", "常用"])
         XCTAssertEqual(session.entryPhase, .history)
         XCTAssertFalse(session.loaded)
@@ -251,7 +337,7 @@ final class SessionTests: XCTestCase {
         let session = ClipboardSession(pasteboardProviders: { probes += 1; return providers }, open: { _ in store })
         defer { session.stop(); try? FileManager.default.removeItem(at: directory) }
         session.start(fullAccess: true)
-        try await eventually { session.loaded && !session.checkingInitialPasteboard }
+        try await eventually { session.loaded && session.emptyHistoryNotice == "暂无历史记录" }
         XCTAssertTrue(session.rows.isEmpty)
         XCTAssertNil(session.message)
         XCTAssertNil(session.captureError)
@@ -269,6 +355,7 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(session.captureError)
         providers = [NSItemProvider(object: "下一条" as NSString)]
         try await eventually { session.rows.map(\.preview) == ["下一条"] }
+        XCTAssertNil(session.emptyHistoryNotice)
         let captured = try await store.state().event
         XCTAssertEqual(captured?.stamp, pendingStamp)
     }

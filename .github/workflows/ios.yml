@@ -22,7 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         task: [simulator, private-simulator, ipa]
-    runs-on: macos-15-intel
+    # Homebrew no longer publishes FFmpeg bottles for Intel macOS.
+    runs-on: ${{ matrix.task == 'ipa' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4

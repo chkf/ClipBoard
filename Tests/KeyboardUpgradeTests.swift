@@ -5,6 +5,7 @@ final class KeyboardUpgradeTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let text = "已存入键盘的记录"
+        let receipt = UUID()
         let id: String
         do {
             let store = try HistoryStore(directory: directory)
@@ -13,10 +14,12 @@ final class KeyboardUpgradeTests: XCTestCase {
             id = try XCTUnwrap(rows.first).id
             try await store.pin(id, enabled: true)
             let old = try Database(url: directory.appendingPathComponent("History.sqlite3"), readOnly: false)
-            try old.execute("CREATE TABLE capture_receipts (id TEXT PRIMARY KEY, received REAL NOT NULL)")
-            try old.execute("INSERT INTO capture_receipts VALUES(?,?)", [.text(UUID().uuidString), .real(1)])
+            try old.execute("CREATE TABLE IF NOT EXISTS capture_receipts (id TEXT PRIMARY KEY, received REAL NOT NULL)")
+            try old.execute("INSERT INTO capture_receipts VALUES(?,?)", [.text(receipt.uuidString), .real(Date().timeIntervalSince1970)])
         }
         let updated = try HistoryStore(directory: directory)
+        // Reopening the old database must preserve the receipt even if the row was removed.
+        try await updated.importCapture(CapturedItem(id: receipt, date: Date(), clip: .text("已删除的旧记录")))
         let rows = try await updated.page()
         XCTAssertEqual(rows.map(\.id), [id])
         XCTAssertTrue(try XCTUnwrap(rows.first).isPinned)

@@ -1,10 +1,37 @@
 import SwiftUI
 import UIKit
 
+// Retain one native label across controller activation and SwiftUI updates.
+// A nil value represents a page we have not read yet, not a confirmed empty one.
+private struct HistoryNotice: UIViewRepresentable {
+    let value: String?
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.text = value
+        label.accessibilityIdentifier = "historyNotice"
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.textColor = .secondaryLabel
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+    func updateUIView(_ label: UILabel, context: Context) {
+        guard label.text != value else { return }
+        UIView.performWithoutAnimation {
+            label.text = value
+            label.setNeedsDisplay()
+            label.layer.displayIfNeeded()
+        }
+    }
+}
+
 struct KeyboardHistory: View {
     @ObservedObject var session: ClipboardSession
     @ObservedObject var presentation: KeyboardPresentation
     let select: (ClipRow) -> Void
+    let receive: () -> Void
     let applyCategory: (CategoryRequest) -> Void
     let adjustHeight: (Int?) -> Void
     let globe: (UIButton) -> Void
@@ -24,7 +51,21 @@ struct KeyboardHistory: View {
             let rowCount = max(1, min(floor(available / 44), (available / 49).rounded()))
             let rowHeight = available / rowCount
             VStack(spacing: 0) {
-                if let request = presentation.categoryRequest {
+                if presentation.ticket != nil {
+                    VStack(spacing: 10) {
+                        Text("接收 Clipboard 主 App 的待存记录").font(.headline)
+                        if !session.fullAccess { note("请在键盘设置中允许完全访问。") }
+                        if let message = presentation.importMessage ?? session.message { note(message) }
+                        Button(presentation.receiving ? "接收中…" : "存入键盘") { feedback(); receive() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!session.loaded || !session.fullAccess || presentation.receiving)
+                            .accessibilityIdentifier("receiveBatch")
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if presentation.needsGlobe {
+                        SystemGlobe(install: globe).frame(width: 44, height: headerHeight)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if let request = presentation.categoryRequest {
                     VStack(spacing: 8) {
                         let existing = session.categories.first { $0.id == request.category.id }
                         if request.operation == .rename, let existing {
@@ -142,15 +183,12 @@ struct KeyboardHistory: View {
     @ViewBuilder private func content(rowHeight: CGFloat) -> some View {
         switch panel {
         case .history:
-            history(rowHeight: rowHeight).overlay {
-                if session.rows.isEmpty {
-                    if let message = session.message ?? session.captureError { note(message) }
-                    else if session.entryPhase == .unavailable && !session.fullAccess {
-                        note("打开「允许完全访问」可记录新内容。")
-                    } else if session.entryPhase == .history && !session.checkingInitialPasteboard {
-                        note(session.fullAccess ? "暂无历史记录" : "打开「允许完全访问」可记录新内容。")
-                    }
-                }
+            // Don't construct a scrolling list for a confirmed empty page.
+            // Keep its notice centered in the same viewport through reconnection.
+            if session.rows.isEmpty {
+                HistoryNotice(value: session.emptyHistoryNotice).padding(.horizontal, 12)
+            } else {
+                history(rowHeight: rowHeight)
             }
         case .actions:
             VStack(spacing: 4) {

@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import UIKit
 
@@ -23,6 +24,8 @@ final class KeyboardViewController: UIInputViewController {
     private var surfaceHeight: NSLayoutConstraint?
     private var visible = false
     private var layoutWidth: CGFloat = 0
+    private var delivery: CaptureLink?
+    private var deliveryTask: Task<Void, Never>?
     private var applyingCategory = false
 
     private var heightKey: String {
@@ -51,6 +54,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        session.preparePreview(fullAccess: hasFullAccess)
         let keyboard = KeyboardHistory(session: session, presentation: presentation,
             select: { [weak self] row in
                 guard let self else { return }
@@ -60,6 +64,7 @@ final class KeyboardViewController: UIInputViewController {
                     self.updateTraits()
                 }
             },
+            receive: { [weak self] in self?.receiveCollection() },
             applyCategory: { [weak self] request in self?.applyCategory(request) },
             adjustHeight: { [weak self] delta in self?.adjustHeight(delta) },
             globe: { [weak self] button in
@@ -93,6 +98,17 @@ final class KeyboardViewController: UIInputViewController {
             host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
         host.didMove(toParent: self)
+        session.layoutAfterInvalidation = { [weak host] in
+            guard let hosted = host?.viewIfLoaded else { return }
+            UIView.performWithoutAnimation {
+                hosted.setNeedsLayout()
+                hosted.layoutIfNeeded()
+            }
+        }
+        UIView.performWithoutAnimation {
+            self.view.layoutIfNeeded()
+            host.view.layoutIfNeeded()
+        }
         registerForTraitChanges([UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) {
             (controller: KeyboardViewController, _: UITraitCollection) in controller.updateHeight()
         }
@@ -168,12 +184,13 @@ final class KeyboardViewController: UIInputViewController {
         updateHeight()
         hostActive()
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        session.layoutAfterInvalidation?()
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if hapticsEnabled { keyImpact.prepare() }
         hostActive()
-
+        session.keyboardVisibilityChanged(true)
     }
 
     private var hapticsEnabled: Bool {
@@ -188,6 +205,8 @@ final class KeyboardViewController: UIInputViewController {
     }
     override func viewWillDisappear(_ animated: Bool) {
         visible = false
+        session.keyboardVisibilityChanged(false)
+        stopDelivery()
         session.suspendForSwitch()
         super.viewWillDisappear(animated)
     }
@@ -196,8 +215,9 @@ final class KeyboardViewController: UIInputViewController {
         guard !visible else { return }
         session.finishDisappearance()
         presentation.appearanceID = UUID()
-        presentation.categoryRequest = nil
-        presentation.settings = false
+        if presentation.ticket != nil { presentation.ticket = nil }
+        if presentation.categoryRequest != nil { presentation.categoryRequest = nil }
+        if presentation.settings { presentation.settings = false }
     }
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
@@ -207,6 +227,12 @@ final class KeyboardViewController: UIInputViewController {
         guard visible else { return }
         let proxy = textDocumentProxy
         let type: UITextContentType? = proxy.textContentType ?? nil
+        let special = proxy.returnKeyType == .join && proxy.autocorrectionType == .no
+        let ticket = CaptureTicket(type?.rawValue) ?? (special ? CaptureTicket(proxy.selectedText) : nil)
+        if ticket != presentation.ticket {
+            stopDelivery()
+            presentation.ticket = ticket
+        }
         let commandField = type?.rawValue == CategoryRequest.context ||
             (proxy.returnKeyType == .join && proxy.autocorrectionType == .no && proxy.selectedText?.hasPrefix(CategoryRequest.context + ":") == true)
         let request = commandField ? CategoryRequest.decode(proxy.selectedText) : nil
@@ -215,7 +241,33 @@ final class KeyboardViewController: UIInputViewController {
             (proxy.returnKeyType == .join && proxy.autocorrectionType == .no && proxy.selectedText == ClipboardInputMode.settingsContext)
         if presentation.settings != settings { presentation.settings = settings }
         updateTraits()
-        session.start(fullAccess: hasFullAccess, captureEnabled: !settings && !commandField)
+        session.start(fullAccess: hasFullAccess, captureEnabled: !settings && !commandField && ticket == nil)
+    }
+    private func stopDelivery() {
+        deliveryTask?.cancel()
+        deliveryTask = nil
+        delivery?.close()
+        delivery = nil
+        if presentation.receiving { presentation.receiving = false }
+        if presentation.importMessage != nil { presentation.importMessage = nil }
+    }
+    private func receiveCollection() {
+        guard visible, session.active, delivery == nil, hasFullAccess, let store = session.store, let ticket = presentation.ticket,
+              let port = NWEndpoint.Port(rawValue: ticket.port) else { return }
+        let link = CaptureLink(NWConnection(host: "127.0.0.1", port: port, using: .tcp), ticket: ticket)
+        delivery = link
+        presentation.receiving = true
+        deliveryTask = Task {
+            do {
+                try await link.receiveItems(into: store, ticket: ticket) { [weak self] code in
+                    guard let self, self.delivery === link else { return }
+                    self.presentation.importMessage = "配对码 " + code
+                }
+            }
+            catch { if delivery === link { presentation.importMessage = "未传完的记录仍保存在主 App，可重试。" } }
+            link.close()
+            if delivery === link { delivery = nil; presentation.receiving = false }
+        }
     }
     @objc private func hostStateChanged(_ notification: Notification) {
         // Two remote controllers may briefly coexist. A departing host's
@@ -223,7 +275,8 @@ final class KeyboardViewController: UIInputViewController {
         if let sender = notification.object as? NSExtensionContext, let current = extensionContext, sender !== current { return }
         switch notification.name {
         case .NSExtensionHostDidEnterBackground:
-            session.stop()
+            stopDelivery()
+            session.stop(keepingEmptyNotice: true)
             presentation.appearanceID = UUID()
         case .NSExtensionHostWillResignActive: session.active = false
         case .NSExtensionHostDidBecomeActive: hostActive()

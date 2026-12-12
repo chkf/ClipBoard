@@ -11,7 +11,6 @@ final class ClipboardSession: ObservableObject {
     @Published private(set) var settings = HistorySettings()
     @Published private(set) var loaded = false
     @Published private(set) var entryPhase = KeyboardEntryPhase.preparing
-    @Published private(set) var checkingInitialPasteboard = false
     @Published private(set) var copied = 0
     @Published private(set) var message: String?
     @Published private(set) var captureError: String?
@@ -20,10 +19,17 @@ final class ClipboardSession: ObservableObject {
     @Published private(set) var category = ClipCategory.all.id
     @Published private(set) var undoAvailable = false
     @Published private(set) var ordinaryCount = 0
+    // Never carry text, categories or access rights through backgrounding.
+    // The non-sensitive empty label can remain while UIKit hands off its snapshot.
+    @Published private var retainingEmptyNotice = false
     private(set) var store: HistoryStore?
     private let keyboardAccess: (() -> Bool)?
     private let pasteboardProviders: @MainActor () -> [NSItemProvider]
+    // iOS may keep more than one input controller alive for the same keyboard.
+    // Hold weak references only. No preview data is shared between controllers.
+    private static let previews = NSHashTable<ClipboardSession>.weakObjects()
     private let openingPage: (() throws -> HistoryStore.OpeningPage)?
+    var layoutAfterInvalidation: (() -> Void)?
     private let open: (Bool) async throws -> HistoryStore
     private var monitor: Task<Void, Never>?
     private var firstRead: Task<Void, Never>?
@@ -41,6 +47,10 @@ final class ClipboardSession: ObservableObject {
     private var pageEnd = false
     private var paging = false
     private var lastPrune = Date.distantPast
+    private let receiver = CaptureMirror.Reader()
+    private var transfer: Task<Void, Never>?
+    private var lastCheck = Date.distantPast
+    private var keyboardOnScreen = false
     private var captureEnabled = true
     private var pendingEdit: Task<Void, Never>?
     var active = true
@@ -53,6 +63,39 @@ final class ClipboardSession: ObservableObject {
         self.openingPage = openingPage
         self.pasteboardProviders = pasteboardProviders
         self.open = open
+        if openingPage != nil { Self.previews.add(self) }
+    }
+
+    // OpeningPage already tells us what's stored. A pasteboard probe can add a
+    // record later, but must not hide a confirmed empty page during a handoff.
+    var emptyHistoryNotice: String? {
+        guard rows.isEmpty else { return nil }
+        if retainingEmptyNotice, entryPhase == .preparing { return "暂无历史记录" }
+        if let problem = message ?? captureError { return problem }
+        if !fullAccess, entryPhase == .history || entryPhase == .unavailable {
+            return "打开「允许完全访问」可记录新内容。"
+        }
+        return entryPhase == .history ? "暂无历史记录" : nil
+    }
+
+    // The system may snapshot the initial hosting view before viewWillAppear.
+    // Supply its real, read-only page before constructing the SwiftUI hierarchy.
+    // No pasteboard, writes, transfer task or periodic timer until start().
+    func preparePreview(fullAccess: Bool) {
+        guard monitor == nil, entryPhase == .preparing else { return }
+        guard let openingPage, let page = try? openingPage() else { return }
+        self.fullAccess = fullAccess
+        showOpeningPage(page)
+    }
+
+    private func showOpeningPage(_ page: HistoryStore.OpeningPage) {
+        settings = page.settings
+        categories = page.categories
+        rows = page.rows
+        category = ClipCategory.all.id
+        ordinaryCount = 0
+        lastPrune = .distantPast
+        entryPhase = .history
     }
 
     func start(fullAccess: Bool, captureEnabled: Bool = true) {
@@ -66,26 +109,23 @@ final class ClipboardSession: ObservableObject {
             self.fullAccess == fullAccess && self.captureEnabled == captureEnabled
         suspendForSwitch()
         if reuse {
+            // An inactive controller can hold a pre-clear page while another
+            // one has already committed the clear. Refresh it before layout.
+            if !rows.isEmpty, let openingPage, let page = try? openingPage(), page.rows != Array(rows.prefix(12)) {
+                showOpeningPage(page)
+            }
             let cutoff = settings.cutoff(at: Date())
             let retained = rows.prefix(60).filter { $0.isRetained(after: cutoff) }
             if rows != retained { rows = retained }
         } else if let openingPage, let page = try? openingPage() {
-            settings = page.settings
-            categories = page.categories
-            rows = page.rows
-            category = ClipCategory.all.id
-            ordinaryCount = 0
-            lastPrune = .distantPast
-            entryPhase = .history
+            showOpeningPage(page)
         } else {
             clearPresentation()
         }
         active = true
         self.fullAccess = fullAccess
         self.captureEnabled = captureEnabled
-        // Keep a settled empty page on a warm switch. Pasteboard IPC begins in
-        // tick, after UIKit has returned from the input-mode handoff.
-        checkingInitialPasteboard = fullAccess && captureEnabled && (!reuse || checkingInitialPasteboard)
+        if retainingEmptyNotice { retainingEmptyNotice = false }
         loaded = false
         undoAvailable = false
         message = nil
@@ -129,6 +169,9 @@ final class ClipboardSession: ObservableObject {
         active = false
         monitor?.cancel()
         firstRead?.cancel()
+        transfer?.cancel()
+        transfer = nil
+        lastCheck = .distantPast
         capture?.cancel()
         if let notification { NotificationCenter.default.removeObserver(notification) }
         notification = nil
@@ -152,7 +195,10 @@ final class ClipboardSession: ObservableObject {
         pageEnd = false
     }
 
-    func stop() {
+    func stop(keepingEmptyNotice: Bool = false) {
+        let keep = keepingEmptyNotice && category == ClipCategory.all.id &&
+            emptyHistoryNotice == "暂无历史记录"
+        if keep != retainingEmptyNotice { retainingEmptyNotice = keep }
         suspendForSwitch()
         clearPresentation()
         fullAccess = false
@@ -177,13 +223,37 @@ final class ClipboardSession: ObservableObject {
         loaded = false
         rows = []
         message = nil
-        checkingInitialPasteboard = false
     }
 
     private func resetCaptureFailure() {
         failedStamp = nil
         failedAttempts = 0
         if captureError != nil { captureError = nil }
+    }
+
+    func keyboardVisibilityChanged(_ visible: Bool) {
+        keyboardOnScreen = visible
+        if visible { receiveIfVisible() }
+    }
+
+    // Reading the named board crosses a process boundary. Keep it out of
+    // viewWillAppear and the initial layout of the remote keyboard.
+    private func receiveIfVisible() {
+        guard keyboardOnScreen, active, fullAccess, captureEnabled, let store, transfer == nil,
+              Date().timeIntervalSince(lastCheck) >= 0.8 else { return }
+        let cycle = generation
+        lastCheck = Date()
+        transfer = Task { [weak self] in
+            await Task.yield()
+            guard let self, self.generation == cycle else { return }
+            defer { if self.generation == cycle { self.transfer = nil } }
+            guard self.keyboardOnScreen, self.active, self.keyboardAccess?() == true else { return }
+            do {
+                guard try await self.receiver.receive(into: store) else { return }
+                guard !Task.isCancelled, self.generation == cycle, self.active else { return }
+                try await self.refresh(store, cycle: cycle)
+            } catch { /* Unacknowledged items stay in the app for manual transfer. */ }
+        }
     }
 
     private func tick(_ cycle: UUID) async {
@@ -208,6 +278,7 @@ final class ClipboardSession: ObservableObject {
             }
             let state = try await refresh(store, cycle: cycle)
             guard generation == cycle, active, fullAccess, captureEnabled else { return }
+            receiveIfVisible()
             let stamp = SystemPasteboard.stamp
             if failedStamp != nil, failedStamp != stamp { resetCaptureFailure() }
             if captureStamp == stamp { return }
@@ -219,7 +290,6 @@ final class ClipboardSession: ObservableObject {
             guard state.event?.stamp != stamp || verifiedStamp != stamp else { return }
             guard SystemPasteboard.hasCaptureContent else {
                 resetCaptureFailure()
-                if checkingInitialPasteboard { checkingInitialPasteboard = false }
                 return
             }
             if failedStamp == stamp, failedAttempts >= 3 || Date() < retryAfter { return }
@@ -228,7 +298,6 @@ final class ClipboardSession: ObservableObject {
                 guard let self else { return }
                 defer {
                     if self.generation == cycle, self.captureStamp == stamp {
-                        if self.checkingInitialPasteboard { self.checkingInitialPasteboard = false }
                         self.capture = nil
                         self.captureStamp = nil
                     }
@@ -411,7 +480,31 @@ final class ClipboardSession: ObservableObject {
         }
     }
 
-    func perform(_ action: HistoryAction) { enqueue { try await $0.organize(action) } }
+    private func invalidateDormantPage() {
+        guard !keyboardOnScreen, monitor == nil, entryPhase == .history, !rows.isEmpty else { return }
+        // A hidden page cannot keep showing a row which was removed by another
+        // controller. Re-read this controller's own data or discard the page
+        // if protected files are busy. Never start capture from here.
+        if fullAccess, keyboardAccess?() != false, let openingPage, let page = try? openingPage() {
+            showOpeningPage(page)
+        } else {
+            clearPresentation()
+        }
+        layoutAfterInvalidation?()
+    }
+
+    func perform(_ action: HistoryAction) {
+        enqueue { [weak self] store in
+            try await store.organize(action)
+            switch action {
+            case .remove, .clearOrdinary:
+                for preview in Self.previews.allObjects where preview !== self {
+                    preview.invalidateDormantPage()
+                }
+            case .pin, .move: break
+            }
+        }
+    }
     func undo() { enqueue { try await $0.undoOrganization() } }
     func report(_ error: Error) { message = error.localizedDescription }
 

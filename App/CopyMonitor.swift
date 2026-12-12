@@ -1,0 +1,322 @@
+import AppIntents
+import ObjectiveC
+import CoreLocation
+import SwiftUI
+import UIKit
+import UserNotifications
+
+struct SaveClipboardText: AppIntent {
+    static var title: LocalizedStringResource = "保存剪贴板文本"
+    static var description = IntentDescription("把快捷指令传入的文本存入本机 Clipboard 历史。请先在 Clipboard 里开启监听或单独允许快捷指令。")
+    static var openAppWhenRun = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "文本") var text: String
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try await CopyMonitor.shared.accept(text)
+        return .result()
+    }
+}
+
+struct SkipClipboardChange: AppIntent {
+    static var title: LocalizedStringResource = "跳过此次复制"
+    static var description = IntentDescription("在复制通知自动化中，遇到非文本或空值时结束本次等待，不保存任何内容。")
+    static var openAppWhenRun = false
+    @MainActor func perform() async throws -> some IntentResult {
+        CopyMonitor.shared.skip()
+        return .result()
+    }
+}
+
+private enum MonitorError: LocalizedError {
+    case inactive, empty, locked, unavailable
+    var errorDescription: String? {
+        switch self {
+        case .inactive: "没有待处理的复制事件。请在 Clipboard 检查监听状态。"
+        case .empty: "没有可保存的文本。"
+        case .locked: "请先解锁设备。"
+        case .unavailable: "本机未提供复制事件接口。仍可单独使用快捷指令。"
+        }
+    }
+}
+
+// Only the app target contains this experimental, undocumented event source.
+// As in the public Clip monitor, it observes changes, never the payload.
+@MainActor private final class CopyEventSource {
+    private var observation: NSObjectProtocol?
+    private var listening = false
+
+    func start(_ handler: @escaping @MainActor () -> Void) throws {
+        #if targetEnvironment(simulator)
+        throw MonitorError.unavailable
+        #else
+        guard let connection = NSClassFromString("PBServerConnection") else { throw MonitorError.unavailable }
+        let begin = NSSelectorFromString("beginListeningToPasteboardChangeNotifications")
+        guard class_getClassMethod(connection, begin) != nil else { throw MonitorError.unavailable }
+        if !listening {
+            _ = (connection as AnyObject).perform(begin)
+            listening = true
+        }
+        observation = NotificationCenter.default.addObserver(forName: Notification.Name("com.apple.pasteboard.changed"),
+                                                              object: nil, queue: .main) { _ in
+            Task { @MainActor in handler() }
+        }
+        #endif
+    }
+
+    func stop() {
+        if let observation { NotificationCenter.default.removeObserver(observation) }
+        observation = nil
+        #if !targetEnvironment(simulator)
+        let end = NSSelectorFromString("endListeningToPasteboardChangeNotifications")
+        if listening, let connection = NSClassFromString("PBServerConnection"), class_getClassMethod(connection, end) != nil {
+            _ = (connection as AnyObject).perform(end)
+            listening = false
+        }
+        #endif
+    }
+}
+
+@MainActor final class CopyMonitor: NSObject, ObservableObject, @MainActor CLLocationManagerDelegate {
+    static let shared = CopyMonitor()
+    static let trigger = "Clipboard 复制事件"
+    private static let manualKey = "AllowShortcutOnly"
+    private let source = CopyEventSource()
+    private var location: CLLocationManager?
+    private let notifications = UNUserNotificationCenter.current()
+    private var run = UUID()
+    private var signals = CopySignals()
+    private var previousKey: String?
+    private var previousDate = Date.distantPast
+    private var issued = Set<String>()
+    @Published private(set) var starting = false
+    @Published private(set) var running = false
+    @Published private(set) var testResult: String?
+    @Published private(set) var detected = 0
+    @Published private(set) var saved = 0
+    @Published private(set) var pending = 0
+    @Published private(set) var problem: String?
+    @Published private(set) var manual = UserDefaults.standard.bool(forKey: manualKey)
+    let local = (try? HistoryContainer.url()) == nil
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(locked),
+            name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(foreground),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    func allowShortcuts(_ enabled: Bool) {
+        guard !running, !starting else { return }
+        manual = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.manualKey)
+        problem = nil
+    }
+
+    func start() async {
+        guard !starting, !running, !manual else { return }
+        guard #available(iOS 27.0, *) else { problem = "通知自动化需要 iOS 27。"; return }
+        problem = nil
+        starting = true
+        let cycle = run
+        do {
+            let allowed = try await notifications.requestAuthorization(options: [.alert])
+            guard starting, cycle == run else { return }
+            guard allowed else { stop("请在设置中允许 Clipboard 发送通知。"); return }
+            let manager = CLLocationManager()
+            location = manager
+            manager.delegate = self
+            if manager.authorizationStatus == .notDetermined {
+                manager.requestWhenInUseAuthorization()
+            } else {
+                resumeIfAuthorized(manager)
+            }
+        } catch { if cycle == run { stop("请求通知权限失败，请检查系统设置。") } }
+    }
+
+    private func resumeIfAuthorized(_ manager: CLLocationManager) {
+        guard location === manager, starting || running else { return }
+        switch manager.authorizationStatus {
+        case .notDetermined: return
+        case .authorizedWhenInUse, .authorizedAlways: break
+        default: stop("未获定位授权。可以在设置中允许使用 App 期间定位，或单独使用快捷指令。"); return
+        }
+        guard starting, UIApplication.shared.applicationState == .active else { return }
+        let cycle = run
+        do {
+            try source.start { [weak self] in
+                guard let self, self.run == cycle, UIApplication.shared.applicationState == .background else { return }
+                self.signal()
+            }
+        } catch { stop(error.localizedDescription); return }
+        manager.desiredAccuracy = kCLLocationAccuracyReduced
+        manager.distanceFilter = CLLocationDistanceMax
+        manager.showsBackgroundLocationIndicator = true
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.allowsBackgroundLocationUpdates = true
+        manager.startUpdatingLocation()
+        detected = 0
+        testResult = nil
+        saved = 0
+        signals.start()
+        running = true
+        starting = false
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        resumeIfAuthorized(manager)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations _: [CLLocation]) {
+        // The session indicator belongs to iOS. Never inspect the coordinates.
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard location === manager, (error as? CLError)?.code != .locationUnknown else { return }
+        stop("定位会话中断，监听已停止。")
+    }
+
+    func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        if location === manager { stop("系统暂停了后台会话，请重新开启监听。") }
+    }
+
+    @objc private func locked() {
+        if starting || running { stop("设备已锁定，解锁后可重新开启监听。") }
+        Task { await CaptureInbox.shared.releaseHistory() }
+    }
+
+    @objc private func foreground() {
+        if let location { resumeIfAuthorized(location) }
+        Task {
+            if running {
+                let settings = await notifications.notificationSettings()
+                if running, settings.authorizationStatus == .denied { stop("通知权限已关闭，监听已停止。") }
+            }
+            await refreshPending()
+        }
+    }
+
+    func stop(_ message: String? = nil) {
+        run = UUID()
+        signals.stop()
+        running = false
+        starting = false
+        source.stop()
+        location?.stopUpdatingLocation()
+        location?.allowsBackgroundLocationUpdates = false
+        location?.delegate = nil
+        location = nil
+        previousKey = nil
+        testResult = nil
+        clear(Array(issued))
+        problem = message
+    }
+
+    private func clear(_ identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        notifications.removePendingNotificationRequests(withIdentifiers: identifiers)
+        notifications.removeDeliveredNotifications(withIdentifiers: identifiers)
+        issued.subtract(identifiers)
+    }
+
+    func testAfterDelay() {
+        let cycle = run
+        testResult = "请在 5 秒内切到其他 App，将用当前剪贴板测试一次。"
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard cycle == run, running else { return }
+            guard UIApplication.shared.applicationState == .background else {
+                testResult = "未切到后台，请重试。"
+                return
+            }
+            testResult = "等待测试回传…"
+            signal(test: true)
+        }
+    }
+
+    private func signal(test: Bool = false) {
+        guard running, UIApplication.shared.isProtectedDataAvailable else { return }
+        guard let event = signals.signal(test: test) else {
+            if test { testResult = "仍有事件等待回传，请稍后重试。" }
+            return
+        }
+        detected = signals.count
+        let content = UNMutableNotificationContent()
+        content.title = Self.trigger
+        content.body = "检测到变化，等待快捷指令保存文本。"
+        content.threadIdentifier = "ClipboardChanges"
+        content.interruptionLevel = .passive
+        let request = UNNotificationRequest(identifier: event.notificationID, content: content, trigger: nil)
+        let cycle = run
+        issued.insert(event.notificationID)
+        Task {
+            guard cycle == run else { return }
+            do {
+                try await notifications.add(request)
+                if cycle != run || !issued.contains(event.notificationID) { clear([event.notificationID]); return }
+                try await Task.sleep(for: .seconds(30))
+                guard cycle == run, issued.contains(event.notificationID) else { return }
+                if event.isTest { testResult = "测试未收到回传，请检查自动化和剪贴板文本。" }
+                else { problem = "有事件未回传。请检查是否跳过了非文本、自动化是否立即运行。" }
+            } catch {
+                guard cycle == run else { return }
+                if event.isTest { testResult = "未能发送测试通知。" }
+                else { problem = "未能发送复制通知。" }
+            }
+            signals.discard(event.id)
+            clear([event.notificationID])
+        }
+    }
+
+    func skip() {
+        guard let event = signals.claim() else { return }
+        clear([event.notificationID])
+        if event.isTest { testResult = "已收到测试回传，但跳过了保存。" }
+    }
+
+    func accept(_ text: String) async throws {
+        guard UIApplication.shared.isProtectedDataAvailable else { throw MonitorError.locked }
+        let event = signals.claim()
+        guard manual || event != nil else { throw MonitorError.inactive }
+        if let event { clear([event.notificationID]) }
+        guard !text.isEmpty else {
+            if event?.isTest == true { testResult = "测试未返回文本。" }
+            throw MonitorError.empty
+        }
+        let now = Date()
+        let clip = PreparedClip.text(text)
+        // Collapse an echoed change from our own named delivery board.
+        if event?.isTest == false, previousKey == clip.key, now.timeIntervalSince(previousDate) < 2 { return }
+        if event?.isTest == false {
+            previousKey = clip.key
+            previousDate = now
+        }
+        let item = CapturedItem(id: event?.id ?? UUID(), date: event?.date ?? now, clip: clip)
+        let cycle = run
+        do {
+            try await CaptureInbox.shared.save(item)
+            await refreshPending()
+            if cycle == run {
+                if event?.isTest == true { testResult = "测试文本已保存，仍需在其他 App 复制验证。" }
+                else { saved += 1 }
+                problem = nil
+            }
+        } catch {
+            if cycle == run {
+                previousKey = nil
+                if event?.isTest == true { testResult = "测试写入失败。" }
+                problem = "文本未能保存，请检查可用空间与共享组。"
+            }
+            throw error
+        }
+    }
+
+    func refreshPending() async {
+        guard local else { return }
+        await CaptureInbox.shared.updateMirror()
+        do { pending = try await CaptureInbox.shared.entries().count }
+        catch { problem = "暂时无法读取待存记录。" }
+    }
+}
