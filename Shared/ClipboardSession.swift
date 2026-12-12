@@ -40,6 +40,9 @@ final class ClipboardSession: ObservableObject {
     private var pageEnd = false
     private var paging = false
     private var lastPrune = Date.distantPast
+    private let receiver = CaptureMirror.Reader()
+    private var transfer: Task<Void, Never>?
+    private var lastCheck = Date.distantPast
     private var captureEnabled = true
     private var pendingEdit: Task<Void, Never>?
     var active = true
@@ -136,6 +139,9 @@ final class ClipboardSession: ObservableObject {
         active = false
         monitor?.cancel()
         firstRead?.cancel()
+        transfer?.cancel()
+        transfer = nil
+        lastCheck = .distantPast
         capture?.cancel()
         if let notification { NotificationCenter.default.removeObserver(notification) }
         notification = nil
@@ -214,6 +220,19 @@ final class ClipboardSession: ObservableObject {
             }
             let state = try await refresh(store, cycle: cycle)
             guard generation == cycle, active, fullAccess, captureEnabled else { return }
+            if keyboardAccess != nil, transfer == nil, Date().timeIntervalSince(lastCheck) >= 0.8 {
+                lastCheck = Date()
+                transfer = Task { [weak self] in
+                    guard let self, self.generation == cycle else { return }
+                    defer { if self.generation == cycle { self.transfer = nil } }
+                    guard self.active, self.keyboardAccess?() == true else { return }
+                    do {
+                        try await self.receiver.receive(into: store)
+                        guard !Task.isCancelled, self.generation == cycle, self.active else { return }
+                        try await self.refresh(store, cycle: cycle)
+                    } catch { /* Unacknowledged items stay in the app for manual transfer. */ }
+                }
+            }
             let stamp = SystemPasteboard.stamp
             if failedStamp != nil, failedStamp != stamp { resetCaptureFailure() }
             if captureStamp == stamp { return }

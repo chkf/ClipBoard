@@ -552,6 +552,47 @@ final class ClipboardUITests: XCTestCase {
         app.buttons["finishTrial"].tap()
     }
 
+    // Exercise the actual intent and keyboard without pretending the simulator
+    // supplied iOS 27 notifications. The system clipboard is empty on entry.
+    func testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard() {
+        enableKeyboard()
+        fixture.launchArguments = ["-TestEmptyPasteboard"]
+        fixture.launch()
+        copyInFixture("second")
+        fixture.buttons["Clear system clipboard"].tap()
+        XCTAssertTrue(fixture.staticTexts["copyStatus"].wait(for: \.label, toEqual: "Clipboard cleared", timeout: 8))
+        app.terminate()
+        let prefix = "CI-" + String(UUID().uuidString.prefix(5)) + "-"
+        app.launchEnvironment["CLIPBOARD_TEST_BATCH"] = prefix
+        app.launch()
+        app.buttons["monitorSettings"].tap()
+        let saved = app.staticTexts["savedCount"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
+        let deliver = app.buttons["deliverCopies"]
+        if deliver.exists {
+            deliver.tap()
+            let receive = app.buttons["receiveBatch"]
+            selectClipboard(in: app, expecting: receive)
+            XCTAssertTrue(receive.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            receive.tap()
+            let confirm = app.buttons["approveLocalReceiver"]
+            if confirm.waitForExistence(timeout: 4) { confirm.tap() }
+            XCTAssertTrue(app.navigationBars["存入键盘"].waitForNonExistence(timeout: 15), app.debugDescription)
+        }
+        fixture.activate()
+        let input = fixture.textViews["input"]
+        input.tap()
+        let keys = ["C","B","A"].map { historyKey(prefix + $0, in: fixture) }
+        selectClipboard(in: fixture, expecting: keys[0])
+        for key in keys { XCTAssertTrue(waitFor(key), fixture.debugDescription) }
+        XCTAssertLessThan(keys[0].frame.midY, keys[1].frame.midY)
+        XCTAssertLessThan(keys[1].frame.midY, keys[2].frame.midY)
+        screenshot("ShortcutBatch", in: fixture)
+        tapKeyboard(keys[2], in: fixture)
+        XCTAssertEqual(input.value as? String, prefix + "A", fixture.debugDescription)
+    }
+
     func testManageCategoryFromContainingApp() {
         enableKeyboard()
         app.activate()

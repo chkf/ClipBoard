@@ -8,6 +8,9 @@ extension EnvironmentValues {
 @MainActor final class KeyboardPresentation: ObservableObject {
     static let hapticsPreference = "KeyboardHapticsEnabled"
     @Published var settings = false
+    @Published var ticket: CaptureTicket?
+    @Published var receiving = false
+    @Published var importMessage: String?
     @Published var categoryRequest: CategoryRequest?
     @Published var heightOffset = 0
     @Published var needsGlobe = false

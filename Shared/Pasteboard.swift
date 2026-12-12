@@ -54,7 +54,7 @@ enum SystemPasteboard {
             cause.code == NSItemProvider.ErrorCode.unavailableCoercionError.rawValue
     }
 
-    private static func representation(_ type: String, from provider: NSItemProvider) async throws -> Data {
+    static func representation(_ type: String, from provider: NSItemProvider) async throws -> Data {
         let progress = Progress(totalUnitCount: 1)
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()

@@ -23,6 +23,37 @@ final class HistoryTests: XCTestCase {
                                 now: start.addingTimeInterval(Double(day) * 86_400))
     }
 
+    func testImportPreservesOrderPinsAndDeletionAcrossDeliveryRetries() async throws {
+        let records = ["first", "second", "third"].enumerated().map { index, value in
+            CapturedItem(id: UUID(), date: Date().addingTimeInterval(Double(index - 3)), clip: .text(value))
+        }
+        for item in records.reversed() { try await store.importCapture(item) }
+        let initial = try await store.page()
+        XCTAssertEqual(initial.map(\.preview), ["third", "second", "first"])
+        try await store.pin(initial[2].id, enabled: true)
+        try await store.delete(initial[0].id)
+        let reopened = try HistoryStore(directory: directory)
+        for item in records { try await reopened.importCapture(item) }
+        let replayed = try await reopened.page()
+        XCTAssertEqual(replayed.map(\.preview), ["first", "second"])
+        XCTAssertTrue(replayed[0].isPinned)
+    }
+
+    func testImportRespectsCutoffWithoutConsumingTheKeyboardEvent() async throws {
+        try await capture(.text("existing"), 10)
+        let before = try await store.state()
+        let expired = CapturedItem(id: UUID(), date: start.addingTimeInterval(-3 * 86400), clip: .text("expired"))
+        try await store.importCapture(expired, now: start)
+        let after = try await store.state()
+        XCTAssertEqual(before.revision, after.revision)
+        let recent = CapturedItem(id: UUID(), date: start.addingTimeInterval(-10), clip: .text("new"))
+        try await store.importCapture(recent, now: start)
+        let state = try await store.state()
+        let rows = try await store.page()
+        XCTAssertEqual(state.event, before.event)
+        XCTAssertEqual(rows.map(\.preview), ["existing", "new"])
+    }
+
     func testPinSearchAndRetentionSurviveReopening() async throws {
         let long = String(repeating: "字", count: 260) + "NeEdLe"
         try await capture(.text("短句"), 1)

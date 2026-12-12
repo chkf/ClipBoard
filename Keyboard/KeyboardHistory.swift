@@ -5,6 +5,7 @@ struct KeyboardHistory: View {
     @ObservedObject var session: ClipboardSession
     @ObservedObject var presentation: KeyboardPresentation
     let select: (ClipRow) -> Void
+    let receive: () -> Void
     let applyCategory: (CategoryRequest) -> Void
     let adjustHeight: (Int?) -> Void
     let globe: (UIButton) -> Void
@@ -24,7 +25,21 @@ struct KeyboardHistory: View {
             let rowCount = max(1, min(floor(available / 44), (available / 49).rounded()))
             let rowHeight = available / rowCount
             VStack(spacing: 0) {
-                if let request = presentation.categoryRequest {
+                if presentation.ticket != nil {
+                    VStack(spacing: 10) {
+                        Text("接收 Clipboard 主 App 的待存记录").font(.headline)
+                        if !session.fullAccess { note("请在键盘设置中允许完全访问。") }
+                        if let message = presentation.importMessage ?? session.message { note(message) }
+                        Button(presentation.receiving ? "接收中…" : "存入键盘") { feedback(); receive() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!session.loaded || !session.fullAccess || presentation.receiving)
+                            .accessibilityIdentifier("receiveBatch")
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if presentation.needsGlobe {
+                        SystemGlobe(install: globe).frame(width: 44, height: headerHeight)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if let request = presentation.categoryRequest {
                     VStack(spacing: 8) {
                         let existing = session.categories.first { $0.id == request.category.id }
                         if request.operation == .rename, let existing {

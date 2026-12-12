@@ -17,7 +17,12 @@ assert [p.name for p in plugins] == ["ClipboardKeyboard.appex"], plugins
 keyboard = plugins[0]
 host = read_plist(app / "Info.plist")
 ext = read_plist(keyboard / "Info.plist")
-assert not host.get("UIBackgroundModes")
+assert host.get("UIBackgroundModes") == ["location"]
+assert host.get("NSLocationWhenInUseUsageDescription")
+assert host.get("NSLocationDefaultAccuracyReduced") is True
+assert not host.get("NSLocationAlwaysAndWhenInUseUsageDescription")
+assert not ext.get("UIBackgroundModes")
+assert (app / "Metadata.appintents" / "extract.actionsdata").is_file()
 assert not host.get("NSSupportsLiveActivities")
 assert all("clipboard-collect" not in item.get("CFBundleURLSchemes", []) for item in host.get("CFBundleURLTypes", []))
 assert ext["CFBundleIdentifier"] == host["CFBundleIdentifier"] + ".keyboard"
