@@ -75,7 +75,7 @@ struct MonitorProgress {
     func hint(events: Int, saved: Int) -> String? {
         guard events > 0 else { return nil }
         if returned == 0 && submitted > 0 {
-            return "已提交通知，尚无快捷指令回传。请按下方步骤设置「通知」自动化并选择立即运行。键盘打开时也会读取最后一次复制。"
+            return "已提交通知，尚无快捷指令回传。请打开「通知」自动化，在「获取剪贴板」下方添加「保存剪贴板文本」。键盘打开时也会读取最后一次复制。"
         }
         if skipped + empty > 0 && saved == 0 {
             return "快捷指令未传回有效文本。请检查「保存剪贴板文本」的输入是否为「获取剪贴板」的结果。"
@@ -83,7 +83,7 @@ struct MonitorProgress {
         if duplicates > 0 {
             return "多次回传了相同文本。快捷指令读取执行时的剪贴板，已覆盖的内容无法恢复。"
         }
-        if expired > 0 { return "部分通知在 30 秒内未收到回传，请检查自动化是否立即运行。" }
+        if expired > 0 { return "部分通知在 30 秒内未收到回传，请检查自动化是否开启、两个动作是否完整。" }
         return nil
     }
 }
