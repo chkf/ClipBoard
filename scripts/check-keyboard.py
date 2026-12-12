@@ -126,6 +126,7 @@ class Handoff:
         self.offsets = []
         self.native_frames = 0
         self.last_native = None
+        self.unclassified = 0
 
     def observe(self, frame, number):
         surface = self.surface
@@ -150,6 +151,7 @@ class Handoff:
         else:
             # A moving system keyboard still has keycaps or letters. A plain input
             # view between the two keyboards cannot count as a native frame.
+            self.unclassified += 1
             top = round(surface.rect["arrow"][1]) + 4
             bottom = surface.sample_bottom
             samples = b"".join(gray[y*surface.width+10:(y+1)*surface.width-10:3] for y in range(top, bottom, 3))
@@ -157,15 +159,14 @@ class Handoff:
                 raise ValueError(f"Empty keyboard between the native keys and Clipboard on frame {number}")
 
 
-def inspect_recording(video, surface, native, empty=None):
+def inspect_recording(video, surface, native, empty):
     w, h = surface.width, surface.height
     decoder = subprocess.Popen(["ffmpeg", "-v", "error", "-i", video, "-an", "-vf",
         f"scale={w}:{h}:flags=area,settb=1/30,setpts=N", "-enc_time_base", "1:30", "-fps_mode", "passthrough",
         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], stdout=subprocess.PIPE)
-    tracks = {(True, False, True): Handoff(surface, native)}
-    if empty is not None:
-        tracks[(False, True, True)] = Handoff(empty, native)
-        tracks[(False, True, False)] = Handoff(empty, native)
+    tracks = {(True, False, True): Handoff(surface, native),
+              (False, True, True): Handoff(empty, native),
+              (False, True, False): Handoff(empty, native)}
     number = 0
     try:
         while frame := decoder.stdout.read(w*h*3):
@@ -177,7 +178,7 @@ def inspect_recording(video, surface, native, empty=None):
                 if max(frame[p:p+3]) < 200 or min(frame[p:p+3]) > 60:
                     continue
                 color = tuple(c > 180 for c in frame[p:p+3])
-                if color in tracks and all(abs(frame[p+i] - frame[p+i-72]) < 30 for i in range(3)):
+                if color in tracks and all(abs(frame[p+i] - frame[p+i-24*3]) < 30 for i in range(3)):
                     tracks[color].observe(frame, number)
                     break
             number += 1
@@ -190,9 +191,9 @@ def inspect_recording(video, surface, native, empty=None):
         travel = max(track.offsets) - min(track.offsets)
         if travel > 4:
             raise ValueError(f"Visible categories moved by {travel} pt")
-        print(f"{name}: {track.native_frames} verified native frames, then category and content visible on all "
-              f"{len(track.offsets)} Clipboard frames; vertical travel {travel} pt", flush=True)
-    return tracks[(True, False, True)]
+        print(f"{name}: {track.native_frames} verified native frames, {track.unclassified} unclassified before entry, "
+              f"then category and content visible on all {len(track.offsets)} Clipboard frames; vertical travel {travel} pt", flush=True)
+    return list(tracks.values())
 
 
 def check_blank_frame_controls(surface, native):
@@ -233,18 +234,22 @@ def motion(directory, video, preview):
     else:
         raise ValueError("The detector accepted a single missing empty notice")
     print("Detected a single missing empty notice with the category still visible", flush=True)
-    track = inspect_recording(video, surface, native, empty)
+    tracks = inspect_recording(video, surface, native, empty)
     frames = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", video]))["frames"]
-    first_time = float(frames[track.first]["best_effort_timestamp_time"])
-    native_time = float(frames[track.last_native]["best_effort_timestamp_time"])
-    # Expand held native frames before trimming a variable-rate simctl recording.
-    start = max(0, min(first_time - .5, native_time - .2))
-    duration = first_time - start + 3
+    # Include each handoff, including any intermediate keyboard before our first frame.
+    # Expand held native frames before trimming the variable-rate simctl recording.
+    spans = []
+    for track in tracks:
+        first = float(frames[track.first]["best_effort_timestamp_time"])
+        native_time = float(frames[track.last_native]["best_effort_timestamp_time"])
+        start = max(0, min(first - .5, native_time - .2))
+        spans.append(f"between(t,{start:.4f},{first + 2:.4f})")
+    selection = "+".join(spans)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-an", "-vf",
-        f"fps=30,trim=start={start},setpts=PTS-STARTPTS,scale=480:-2", "-t", str(duration), "-c:v", "libx264",
+        f"fps=30,select='{selection}',setpts=N/(30*TB),scale=480:-2", "-c:v", "libx264",
         "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", preview], check=True)
-    inspect_recording(preview, surface, native)
+    inspect_recording(preview, surface, native, empty)
 
 
 if __name__ == "__main__":
