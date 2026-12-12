@@ -87,7 +87,10 @@ private enum MonitorError: LocalizedError {
     @Published var showSettings = false
     @Published private(set) var indicatorAvailable = false
     @Published var permitsControl = UserDefaults.standard.bool(forKey: controlKey) {
-        didSet { UserDefaults.standard.set(permitsControl, forKey: Self.controlKey) }
+        didSet {
+            UserDefaults.standard.set(permitsControl, forKey: Self.controlKey)
+            if !permitsControl { disarmIdleControl() }
+        }
     }
     var control: MonitorControl {
         MonitorControl(running: running, starting: starting, manual: manual, permitted: permitsControl)
@@ -142,20 +145,35 @@ private enum MonitorError: LocalizedError {
     func allowShortcuts(_ enabled: Bool) {
         guard !running, !starting else { return }
         manual = enabled
+        if enabled { disarmIdleControl() }
         UserDefaults.standard.set(enabled, forKey: Self.manualKey)
         problem = nil
     }
 
+    private func disarmIdleControl() {
+        guard !running, !starting, MonitorLiveSession.holdsStandby else { return }
+        MonitorLiveSession.releaseStandby()
+        Task {
+            guard !running, !starting, !MonitorLiveSession.holdsStandby else { return }
+            await MonitorLiveSession.endOrphans()
+            refreshIndicator()
+        }
+    }
+
     func refreshIndicator() {
-        indicatorAvailable = MonitorLiveSession.hasIndicator
+        indicatorAvailable = MonitorLiveSession.hasIndicator || MonitorLiveSession.holdsStandby
     }
 
     func prepareControl() async {
         guard !starting, !running, UIApplication.shared.applicationState == .active else { return }
         problem = nil
-        if MonitorLiveSession.hasIndicator {
+        if MonitorLiveSession.hasIndicator || MonitorLiveSession.holdsStandby {
             await MonitorLiveSession.endOrphans()
         } else if permitsControl && !manual {
+            switch CLLocationManager().authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse: break
+            default: problem = "请先开启一次监听，允许使用 App 期间定位，再停止并准备后台开关。"; return
+            }
             guard MonitorLiveSession.widgetInstalled else {
                 problem = "重签时请保留实时活动扩展 ClipboardStatus。"
                 return
@@ -360,6 +378,7 @@ private enum MonitorError: LocalizedError {
 
     @objc private func locked() {
         if starting || running { stop("设备已锁定，解锁后可重新开启监听。") }
+        disarmIdleControl()
         Task { await CaptureInbox.shared.releaseHistory() }
     }
 
@@ -381,6 +400,11 @@ private enum MonitorError: LocalizedError {
         running = false
         starting = false
         source.stop()
+        #if DEBUG && targetEnvironment(simulator)
+        if let message, ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"] != nil {
+            controlTrace += "stopped/" + message + "|"
+        }
+        #endif
         if let session = liveSession {
             liveSession = nil
             endingActivity = session.close(keepReady: keepReady)
@@ -389,6 +413,7 @@ private enum MonitorError: LocalizedError {
                 refreshIndicator()
             }
         }
+        if !keepReady { disarmIdleControl() }
         location?.stopUpdatingLocation()
         location?.allowsBackgroundLocationUpdates = false
         location?.delegate = nil
