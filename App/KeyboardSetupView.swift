@@ -23,6 +23,9 @@ struct KeyboardSetupView: View {
                         if let message = monitor.problem {
                             Text(message).accessibilityIdentifier("controlFailure")
                         }
+                        Button(monitor.permitsControl ? "Enabled" : "Disabled") {
+                            monitor.permitsControl.toggle()
+                        }.accessibilityIdentifier("testControlPermission")
                         Button(monitor.indicatorAvailable ? "Release" : "Prepare") {
                             Task { await monitor.prepareControl() }
                         }.accessibilityIdentifier("testPrepare")

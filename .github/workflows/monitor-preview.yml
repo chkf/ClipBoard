@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE: '41abda14d82fa81c9dce1a8667fcd3c5c09e6d55'
+  SOURCE: 'b6e318f0d4a70cbad34352b4babb17306dd0b327'
   TAG: 'preview-1.5.0-monitor.3'
 
 jobs:
