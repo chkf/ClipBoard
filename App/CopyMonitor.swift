@@ -78,7 +78,7 @@ private enum MonitorError: LocalizedError {
     }
 }
 
-@MainActor final class CopyMonitor: NSObject, ObservableObject, CLLocationManagerDelegate {
+@MainActor final class CopyMonitor: NSObject, ObservableObject, @MainActor CLLocationManagerDelegate {
     static let shared = CopyMonitor()
     static let trigger = "Clipboard 复制事件"
     private static let manualKey = "AllowShortcutOnly"

@@ -43,6 +43,7 @@ final class ClipboardSession: ObservableObject {
     private let receiver = CaptureMirror.Reader()
     private var transfer: Task<Void, Never>?
     private var lastCheck = Date.distantPast
+    private var keyboardOnScreen = false
     private var captureEnabled = true
     private var pendingEdit: Task<Void, Never>?
     var active = true
@@ -198,6 +199,31 @@ final class ClipboardSession: ObservableObject {
         if captureError != nil { captureError = nil }
     }
 
+    func keyboardVisibilityChanged(_ visible: Bool) {
+        keyboardOnScreen = visible
+        if visible { receiveIfVisible() }
+    }
+
+    // Reading the named board crosses a process boundary. Keep it out of
+    // viewWillAppear and the initial layout of the remote keyboard.
+    private func receiveIfVisible() {
+        guard keyboardOnScreen, active, fullAccess, captureEnabled, let store, transfer == nil,
+              Date().timeIntervalSince(lastCheck) >= 0.8 else { return }
+        let cycle = generation
+        lastCheck = Date()
+        transfer = Task { [weak self] in
+            await Task.yield()
+            guard let self, self.generation == cycle else { return }
+            defer { if self.generation == cycle { self.transfer = nil } }
+            guard self.keyboardOnScreen, self.active, self.keyboardAccess?() == true else { return }
+            do {
+                guard try await self.receiver.receive(into: store) else { return }
+                guard !Task.isCancelled, self.generation == cycle, self.active else { return }
+                try await self.refresh(store, cycle: cycle)
+            } catch { /* Unacknowledged items stay in the app for manual transfer. */ }
+        }
+    }
+
     private func tick(_ cycle: UUID) async {
         await undoCleanup?.value
         guard generation == cycle, active else { return }
@@ -220,19 +246,7 @@ final class ClipboardSession: ObservableObject {
             }
             let state = try await refresh(store, cycle: cycle)
             guard generation == cycle, active, fullAccess, captureEnabled else { return }
-            if keyboardAccess != nil, transfer == nil, Date().timeIntervalSince(lastCheck) >= 0.8 {
-                lastCheck = Date()
-                transfer = Task { [weak self] in
-                    guard let self, self.generation == cycle else { return }
-                    defer { if self.generation == cycle { self.transfer = nil } }
-                    guard self.active, self.keyboardAccess?() == true else { return }
-                    do {
-                        guard try await self.receiver.receive(into: store) else { return }
-                        guard !Task.isCancelled, self.generation == cycle, self.active else { return }
-                        try await self.refresh(store, cycle: cycle)
-                    } catch { /* Unacknowledged items stay in the app for manual transfer. */ }
-                }
-            }
+            receiveIfVisible()
             let stamp = SystemPasteboard.stamp
             if failedStamp != nil, failedStamp != stamp { resetCaptureFailure() }
             if captureStamp == stamp { return }

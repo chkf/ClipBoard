@@ -177,7 +177,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidAppear(animated)
         if hapticsEnabled { keyImpact.prepare() }
         hostActive()
-
+        session.keyboardVisibilityChanged(true)
     }
 
     private var hapticsEnabled: Bool {
@@ -192,6 +192,7 @@ final class KeyboardViewController: UIInputViewController {
     }
     override func viewWillDisappear(_ animated: Bool) {
         visible = false
+        session.keyboardVisibilityChanged(false)
         stopDelivery()
         session.suspendForSwitch()
         super.viewWillDisappear(animated)
@@ -201,9 +202,9 @@ final class KeyboardViewController: UIInputViewController {
         guard !visible else { return }
         session.finishDisappearance()
         presentation.appearanceID = UUID()
-        presentation.ticket = nil
-        presentation.categoryRequest = nil
-        presentation.settings = false
+        if presentation.ticket != nil { presentation.ticket = nil }
+        if presentation.categoryRequest != nil { presentation.categoryRequest = nil }
+        if presentation.settings { presentation.settings = false }
     }
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
@@ -234,8 +235,8 @@ final class KeyboardViewController: UIInputViewController {
         deliveryTask = nil
         delivery?.close()
         delivery = nil
-        presentation.receiving = false
-        presentation.importMessage = nil
+        if presentation.receiving { presentation.receiving = false }
+        if presentation.importMessage != nil { presentation.importMessage = nil }
     }
     private func receiveCollection() {
         guard visible, session.active, delivery == nil, hasFullAccess, let store = session.store, let ticket = presentation.ticket,
