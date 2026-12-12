@@ -47,6 +47,7 @@ import XCTest
         let trace = host.staticTexts["controlTrace"]
         XCTAssertTrue(permission.waitForExistence(timeout: 20))
         XCTAssertEqual(permission.label, "Disabled")
+        // Wait for the system to finish indexing App Intents after a fresh install.
         try await enterOtherApp()
         try await Task.sleep(for: .seconds(15))
         try await invoke()

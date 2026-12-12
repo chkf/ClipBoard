@@ -24,22 +24,49 @@ import Foundation
         }
     }
     static var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+    private static var standby: CLBackgroundActivitySession?
+    private static var standbyID: String?
+    private static var standbyWatch: Task<Void, Never>?
     private static var prepared: Indicator? {
-        Indicator.activities.first {
-            $0.activityState == .active && $0.attributes.keepReady && !$0.content.state.ready
+        guard standby != nil else { return nil }
+        return Indicator.activities.first {
+            $0.id == standbyID && $0.activityState == .active && $0.attributes.keepReady && !$0.content.state.ready
         }
+    }
+    static var holdsStandby: Bool { standby != nil }
+
+    static func releaseStandby() {
+        standbyWatch?.cancel()
+        standbyWatch = nil
+        standby?.invalidate()
+        standby = nil
+        standbyID = nil
     }
     static var isPrepared: Bool { prepared != nil }
     static var hasIndicator: Bool { !Indicator.activities.isEmpty }
 
-    // Optional foreground setup. No event source and no Core Location work
-    // while idle. iOS owns the lifetime of the card, including its expiry.
+    // Explicit foreground setup only. Keep the visible When In Use session
+    // while armed, but do not subscribe to updates or clipboard events while idle.
     static func prepare() throws {
         let content = ActivityContent(state: MonitorAttributes.ContentState(ready: false), staleDate: nil)
-        _ = try Indicator.request(attributes: .init(startedAt: Date(), keepReady: true),
-                                  content: content, pushType: nil)
+        let card = try Indicator.request(attributes: .init(startedAt: Date(), keepReady: true),
+                                         content: content, pushType: nil)
+        releaseStandby()
+        standbyID = card.id
+        standby = CLBackgroundActivitySession()
+        standbyWatch = Task {
+            for await state in card.activityStateUpdates {
+                guard !Task.isCancelled, standbyID == card.id else { return }
+                if state == .ended || state == .dismissed || state == .stale {
+                    releaseStandby()
+                    return
+                }
+            }
+            if !Task.isCancelled && standbyID == card.id { releaseStandby() }
+        }
     }
     static func endOrphans() async {
+        releaseStandby()
         for item in Indicator.activities { await item.end(nil, dismissalPolicy: .immediate) }
     }
 
@@ -101,8 +128,10 @@ import Foundation
     func close(keepReady: Bool) -> Task<Void, Never> {
         lifecycle?.cancel()
         updates?.cancel()
+        let retain = keepReady && activity.id == Self.standbyID && activity.activityState == .active
+        if !retain && activity.id == Self.standbyID { Self.releaseStandby() }
         return Task { [activity] in
-            if keepReady && activity.attributes.keepReady && activity.activityState == .active {
+            if retain && activity.activityState == .active {
                 await activity.update(ActivityContent(state: .init(ready: false), staleDate: nil))
             } else {
                 await activity.end(nil, dismissalPolicy: .immediate)

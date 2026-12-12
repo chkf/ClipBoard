@@ -5,6 +5,7 @@ struct MonitorView: View {
     @ObservedObject var monitor: CopyMonitor
     @State private var deliver = false
     @State private var confirm = false
+    @State private var confirmStandby = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -113,9 +114,17 @@ struct MonitorView: View {
                 .accessibilityIdentifier("allowMonitorControl")
             if (monitor.permitsControl || monitor.indicatorAvailable) && !monitor.running && !monitor.starting {
                 Button(monitor.indicatorAvailable ? "结束待命" : "准备后台开关") {
-                    Task { await monitor.prepareControl() }
-                }.disabled(monitor.manual && !monitor.indicatorAvailable)
-                Text("若系统不允许在后台新建实时活动，可以先在这里准备。待命时只留状态卡片，定位和监听均关闭。用快捷指令停止后回到待命。卡片结束后可重新准备。")
+                    if monitor.indicatorAvailable { Task { await monitor.prepareControl() } }
+                    else { confirmStandby = true }
+                }
+                .disabled(monitor.manual && !monitor.indicatorAvailable)
+                .alert("允许后台开关待命？", isPresented: $confirmStandby) {
+                    Button("取消", role: .cancel) {}
+                    Button("准备") { Task { await monitor.prepareControl() } }
+                } message: {
+                    Text("待命期间会保留后台定位会话和实时活动，可能显示定位指示并耗电。关闭监听后不再接收定位更新或复制事件。点「结束待命」完全关闭。")
+                }
+                Text("若后台新建活动失败，先点「准备后台开关」。停止监听后回到待命，不采集文本，定位会话和状态卡片保留。点「结束待命」可完全关闭。")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             if monitor.permitsControl {
