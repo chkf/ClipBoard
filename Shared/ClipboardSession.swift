@@ -25,7 +25,11 @@ final class ClipboardSession: ObservableObject {
     private(set) var store: HistoryStore?
     private let keyboardAccess: (() -> Bool)?
     private let pasteboardProviders: @MainActor () -> [NSItemProvider]
+    // iOS may keep more than one input controller alive for the same keyboard.
+    // Hold weak references only. No preview data is shared between controllers.
+    private static let previews = NSHashTable<ClipboardSession>.weakObjects()
     private let openingPage: (() throws -> HistoryStore.OpeningPage)?
+    var layoutAfterInvalidation: (() -> Void)?
     private let open: (Bool) async throws -> HistoryStore
     private var monitor: Task<Void, Never>?
     private var firstRead: Task<Void, Never>?
@@ -59,6 +63,7 @@ final class ClipboardSession: ObservableObject {
         self.openingPage = openingPage
         self.pasteboardProviders = pasteboardProviders
         self.open = open
+        if openingPage != nil { Self.previews.add(self) }
     }
 
     // OpeningPage already tells us what's stored. A pasteboard probe can add a
@@ -475,7 +480,31 @@ final class ClipboardSession: ObservableObject {
         }
     }
 
-    func perform(_ action: HistoryAction) { enqueue { try await $0.organize(action) } }
+    private func invalidateDormantPage() {
+        guard !keyboardOnScreen, monitor == nil, entryPhase == .history, !rows.isEmpty else { return }
+        // A hidden page cannot keep showing a row which was removed by another
+        // controller. Re-read this controller's own data or discard the page
+        // if protected files are busy. Never start capture from here.
+        if fullAccess, keyboardAccess?() != false, let openingPage, let page = try? openingPage() {
+            showOpeningPage(page)
+        } else {
+            clearPresentation()
+        }
+        layoutAfterInvalidation?()
+    }
+
+    func perform(_ action: HistoryAction) {
+        enqueue { [weak self] store in
+            try await store.organize(action)
+            switch action {
+            case .remove, .clearOrdinary:
+                for preview in Self.previews.allObjects where preview !== self {
+                    preview.invalidateDormantPage()
+                }
+            case .pin, .move: break
+            }
+        }
+    }
     func undo() { enqueue { try await $0.undoOrganization() } }
     func report(_ error: Error) { message = error.localizedDescription }
 

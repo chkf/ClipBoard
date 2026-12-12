@@ -98,6 +98,13 @@ final class KeyboardViewController: UIInputViewController {
             host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
         host.didMove(toParent: self)
+        session.layoutAfterInvalidation = { [weak host] in
+            guard let hosted = host?.viewIfLoaded else { return }
+            UIView.performWithoutAnimation {
+                hosted.setNeedsLayout()
+                hosted.layoutIfNeeded()
+            }
+        }
         UIView.performWithoutAnimation {
             self.view.layoutIfNeeded()
             host.view.layoutIfNeeded()
@@ -177,6 +184,7 @@ final class KeyboardViewController: UIInputViewController {
         updateHeight()
         hostActive()
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        session.layoutAfterInvalidation?()
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

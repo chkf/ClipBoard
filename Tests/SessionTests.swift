@@ -106,6 +106,30 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    func testClearingRowsInvalidatesHiddenControllerBeforeItReappears() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HistoryStore(directory: directory)
+        try await store.observe(.text("old first frame"), stamp: .init(boot: 1, count: 1), replacing: nil)
+        let hidden = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in store })
+        let active = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in store })
+        defer { hidden.stop(); active.stop() }
+        hidden.start(fullAccess: true, captureEnabled: false)
+        try await eventually { hidden.loaded && hidden.rows.count == 1 }
+        hidden.suspendForSwitch()
+        hidden.finishDisappearance()
+        var renders = 0
+        hidden.layoutAfterInvalidation = { renders += 1 }
+        active.start(fullAccess: true, captureEnabled: false)
+        try await eventually { active.loaded }
+        active.perform(.clearOrdinary)
+        try await eventually { active.rows.isEmpty && renders == 1 }
+        XCTAssertFalse(hidden.active)
+        XCTAssertNil(hidden.store)
+        XCTAssertEqual(hidden.emptyHistoryNotice, "暂无历史记录")
+        XCTAssertTrue(hidden.rows.isEmpty)
+    }
+
     func testDormantControllerDoesNotDisplayRowsClearedByAnotherController() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
