@@ -187,16 +187,20 @@ private enum MonitorError: LocalizedError {
         let settings = await notifications.notificationSettings()
         guard cycle == run, starting, permitsControl, !Task.isCancelled else { return "已取消开启。" }
         guard UIApplication.shared.isProtectedDataAvailable else { return "请先解锁设备。" }
-        let simulated: Bool
+        let skipEventSource: Bool
+        let checkLocation: Bool
         #if DEBUG && targetEnvironment(simulator)
-        simulated = MonitorLiveSession.simulatedUpdates
+        let fixture = ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"]
+        skipEventSource = fixture == "activity" || fixture == "location"
+        checkLocation = !MonitorLiveSession.simulatedUpdates
         #else
-        simulated = false
+        skipEventSource = false
+        checkLocation = true
         #endif
-        if !simulated {
-            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-                return "请先在 Clipboard 开启一次监听，并允许发送通知。"
-            }
+        if !skipEventSource && settings.authorizationStatus != .authorized && settings.authorizationStatus != .provisional {
+            return "请先在 Clipboard 开启一次监听，并允许发送通知。"
+        }
+        if checkLocation {
             switch CLLocationManager().authorizationStatus {
             case .authorizedAlways, .authorizedWhenInUse: break
             default: return "请先在 Clipboard 授权使用 App 期间定位。"
@@ -225,10 +229,11 @@ private enum MonitorError: LocalizedError {
         guard run == cycle, starting, permitsControl, !Task.isCancelled,
               UIApplication.shared.isProtectedDataAvailable else { return "已取消开启。" }
         do {
-            if !simulated { try registerEvents(cycle: cycle) }
+            if !skipEventSource { try registerEvents(cycle: cycle) }
         } catch { return error.localizedDescription }
         beginCollection()
         await session.markRunning()
+        if Task.isCancelled { return "已取消开启。" }
         return nil
     }
 

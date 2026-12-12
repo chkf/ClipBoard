@@ -1,12 +1,12 @@
-# Clipboard 1.5.0 Beta 2 · Build 85
+# Clipboard 1.5.0 Beta 3 · Build 86
 
-后台监听试用版。单独安装 IPA 只能检测变化，保存文本还需要配置 iOS 27 的个人自动化。完整回传仍需真机验证，切换键盘仍可能短暂显示旧内容。请勿用敏感文本测试。[稳定版](https://github.com/chkf/ClipBoard/releases/latest)
+控制中心开关可在原 App 上方尝试启停监听。保存文本还需要配置一次 iOS 27 通知自动化。完整回传仍需真机验证，切换键盘仍可能短暂显示旧内容。请勿用敏感文本测试。[稳定版](https://github.com/chkf/ClipBoard/releases/latest)
 
 iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard，可以保存当前剪贴板、按分类浏览历史、回填文本或取回图片。
 
 ## 安装
 
-1. 在发布页下载 `Clipboard-版本-local.ipa`，用全能签重签整个 IPA，保留键盘扩展。用自己的 Apple ID 安装时，也可以在 SideStore 导入并保留扩展。[下载 Clipboard](https://github.com/chkf/ClipBoard/releases/tag/preview-1.5.0-monitor.2) · [SideStore 安装指南](https://docs.sidestore.io/)
+1. 在发布页下载 `Clipboard-版本-local.ipa`，用全能签重签整个 IPA，保留键盘扩展 ClipboardKeyboard 和实时活动扩展 ClipboardStatus。用自己的 Apple ID 安装时，也可以在 SideStore 导入并保留扩展。[下载 Clipboard](https://github.com/chkf/ClipBoard/releases/tag/preview-1.5.0-monitor.3) · [SideStore 安装指南](https://docs.sidestore.io/)
 2. 在 iPhone「设置」→「通用」→「键盘」→「键盘」中添加 Clipboard，再打开「允许完全访问」。系统询问是否允许粘贴时选「允许粘贴」。
 3. 复制一段文字，在备忘录等 App 的输入框里长按地球键切到 Clipboard，点记录即可插入。
 
@@ -22,9 +22,15 @@ iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard
 
 ### 控制中心启停监听
 
-1. 在「复制监听」开启「允许快捷指令开启监听」。此授权默认关闭，可随时撤销。开启时需已解锁并允许使用期间定位和通知。
-2. 在「快捷指令」另建一条只含 Clipboard「切换复制监听」动作的快捷指令。重签后若出现未知操作，请重新选取。长按控制中心空白处，点「添加控制」，选「快捷指令」，再选这条指令。
-3. 启动时会打开主 App，运行后可以切回其他 App。再次点按可停止或取消启动。这个按钮没有常驻状态灯，不会自动建立通知自动化，切勿将切换动作放进通知自动化。
+首次配置在 Clipboard 内完成。日常使用只需按同一个控制中心按钮，不会主动切到主 App。
+
+1. 在「复制监听」打开「允许快捷指令开启监听」。使用期间定位、通知和实时活动需要允许。若前两项还没授权，请先在 App 内按一次开启再停止。已有权限的用户无需重复。无需「始终允许」定位。
+2. 在「快捷指令」另建一条只含 Clipboard「切换复制监听」的指令。长按控制中心空白处，点「添加控制」→「快捷指令」→「选取」。已有的控制中心快捷指令可以继续用，重签后显示未知操作时请重新选取动作。**不要把开关放进通知自动化**。
+3. 解锁时按一次开关，实时活动先显示「正在启动复制监听」，收到可用的定位会话状态且注册了事件源后显示「复制监听中」。再次按下会停止，启动中也能取消。停止会撤销待回传事件、停止定位并关闭实时活动。状态卡片仅包含状态及启动时间，不显示复制的文字。
+4. 如果通知、定位或实时活动不可用，或五秒内没有收到可用状态，快捷指令会给出提示并终止本次启动，不会等待下次打开 App 再启动。若发现上一次系统终止进程后留下的卡片，第一次按下只清理旧卡片。需要时仍可在 App 内手动开启。
+5. 真机验证时先在备忘录中停留半分钟，再从控制中心启动。确认没有切换到 Clipboard，等显示监听中后再复制。间隔几秒复制 A、B、C，再按同一个控制停止。核对主 App 的事件、回传、保存与键盘记录。可再试一次静置后复制。刚复制完请留出时间让自动化回传再停止。
+
+快捷指令使用 [LiveActivityIntent](https://developer.apple.com/documentation/appintents/liveactivityintent) 启动可见实时活动，主 App 用 [Core Location](https://developer.apple.com/videos/play/wwdc2024/10212/) 的定位更新诊断判断是否能开始后台会话。只检查系统状态，不读取、保存或上传坐标。iOS 可能在静止时暂停更新、回收主进程或结束实时活动。卡片无法保证后台一直运行，真机上的冷启动、长时间持续监听和重签兼容性仍需验证。
 
 ### 为什么只有最后一条
 
@@ -63,6 +69,7 @@ iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard
 | --- | --- |
 | 主 App | `net.chkf.Clipboard` |
 | 键盘扩展 | `net.chkf.Clipboard.keyboard` |
+| 实时活动扩展 | `net.chkf.Clipboard.status` |
 | 共享组版的 App Group | `group.net.chkf.Clipboard` |
 
 ## 构建与验证
@@ -74,5 +81,7 @@ xcodegen generate
 bash scripts/test-ios.sh
 bash scripts/package-ipa.sh 1.5.0
 ```
+
+使用 Xcode 27 和 iOS 27 模拟器时，运行 `CLIPBOARD_CONTROL_TESTS=1 bash scripts/test-ios.sh` 可单独验证后台快捷指令。测试使用系统 App Intents Testing、真实实时活动请求和预设模拟位置，跳过真机复制事件与通知。另有一个测试以模拟的定位状态隔离授权和定位时序。请在专用模拟器上运行，测试会授予模拟 App 使用期间定位权限并设置模拟位置。
 
 真机 IPA 和 SHA-256 校验文件位于 `build/release/`。GitHub Actions 会在无共享组和有共享组的模拟器上测试真实键盘、主 App 和独立宿主，验证两个包中主 App 与扩展的签名。从 main 手动运行 iOS 工作流并勾选 publish 即可在检查通过后发布。
