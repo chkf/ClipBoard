@@ -94,7 +94,7 @@ final class ClipboardUITests: XCTestCase {
         app.launch()
         if Self.configuredKeyboard { return }
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.launch()
+        settings.activate()
         for _ in 0..<5 where !settings.navigationBars["Settings"].exists {
             let back = settings.navigationBars.firstMatch.buttons.firstMatch
             guard back.exists else { break }

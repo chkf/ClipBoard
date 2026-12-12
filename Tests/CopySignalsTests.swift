@@ -65,6 +65,24 @@ final class CopySignalsTests: XCTestCase {
         }
     }
 
+    func testScheduledProbeDefersToRealRetryUntilOriginalDeadline() throws {
+        var signals = CopySignals()
+        signals.start()
+        let t = Date()
+        let item = try XCTUnwrap(signals.signal(now: t))
+        XCTAssertNotNil(signals.claim(now: t, empty: true))
+        XCTAssertNil(signals.signal(test: true, now: t.addingTimeInterval(0.3)))
+        let later = t.addingTimeInterval(0.6)
+        XCTAssertNotNil(signals.retry(item, now: later))
+        XCTAssertNil(signals.signal(test: true, now: later))
+        XCTAssertEqual(signals.claim(now: later)?.id, item.id)
+        XCTAssertNotNil(signals.signal(test: true, now: later))
+        signals.start()
+        XCTAssertNotNil(signals.signal(now: t))
+        XCTAssertNotNil(signals.claim(now: t, empty: true))
+        XCTAssertNotNil(signals.signal(test: true, now: t.addingTimeInterval(31)))
+    }
+
     func testProbeAndSupersededEmptyReadCannotRetry() throws {
         var signals = CopySignals()
         signals.start()

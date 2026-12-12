@@ -49,6 +49,9 @@ if [[ "${CLIPBOARD_CONTROL_TESTS:-0}" == 1 ]]; then
   exit 0
 fi
 if [[ "${CLIPBOARD_MONITOR_TESTS:-0}" == 1 ]]; then
+  # First launch of Settings on a new simulator can exceed XCTest's app
+  # launch timeout. Start it during setup and let the UI test activate it.
+  xcrun simctl launch "$device" com.apple.Preferences || echo "Settings warm-up deferred to the UI test"
   "${run_tests[@]}" -only-testing:ClipboardTests \
     -only-testing:ClipboardUITests/ClipboardUITests/testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard \
     -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
@@ -56,6 +59,7 @@ if [[ "${CLIPBOARD_MONITOR_TESTS:-0}" == 1 ]]; then
   grep -Eq "Test Case .*testThreeEventsWithNoShortcutCallbackExplainsSetup.*passed" build/tests.log
   grep -Eq "Test Case .*testOnlyLatestEmptyCopyRetriesOnceWithOriginalIdentity.*passed" build/tests.log
   grep -Eq "Test Case .*testNewCopyCancelsDelayedOrQueuedRetry.*passed" build/tests.log
+  grep -Eq "Test Case .*testScheduledProbeDefersToRealRetryUntilOriginalDeadline.*passed" build/tests.log
   exit 0
 fi
 motion_test=ClipboardUITests/ClipboardUITests/testSystemKeyboardSwitchKeepsFrameSteady

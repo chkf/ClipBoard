@@ -16,7 +16,7 @@ struct CopySignals {
     private(set) var count = 0
     private var pending: [Event] = []
     private var last: Date?
-    private var retryCandidate: UUID?
+    private var retryCandidate: Event?
     var pendingRetry: Event? { pending.first(where: { $0.isRetry }) }
 
     mutating func start() {
@@ -34,6 +34,11 @@ struct CopySignals {
         guard active else { return nil }
         pending.removeAll { now.timeIntervalSince($0.date) > 30 }
         if test {
+            // A scheduled diagnostic must not cancel a live copy while its
+            // delayed retry is waiting to post.
+            if let candidate = retryCandidate, (0...30).contains(now.timeIntervalSince(candidate.date)) {
+                return nil
+            }
             guard pending.isEmpty else { return nil }
         } else {
             if let last, now.timeIntervalSince(last) < 0.12 { return nil }
@@ -50,14 +55,14 @@ struct CopySignals {
     }
 
     mutating func discard(_ id: UUID) {
-        if retryCandidate == id { retryCandidate = nil }
+        if retryCandidate?.id == id { retryCandidate = nil }
         pending.removeAll { $0.id == id }
     }
 
     // Call once after an empty callback. Never extend the original lifetime
     // or synthesize a second history ID for this copy.
     mutating func retry(_ original: Event, now: Date = Date()) -> Event? {
-        guard active, retryCandidate == original.id, pending.isEmpty,
+        guard active, retryCandidate?.id == original.id, pending.isEmpty,
               !original.isTest, !original.isRetry,
               (0...30).contains(now.timeIntervalSince(original.date)) else { return nil }
         retryCandidate = nil
@@ -71,7 +76,7 @@ struct CopySignals {
         pending.removeAll { !(0...30).contains(now.timeIntervalSince($0.date)) }
         guard !pending.isEmpty else { return nil }
         let event = pending.removeFirst()
-        retryCandidate = empty && pending.isEmpty && !event.isTest && !event.isRetry ? event.id : nil
+        retryCandidate = empty && pending.isEmpty && !event.isTest && !event.isRetry ? event : nil
         return event
     }
 }
