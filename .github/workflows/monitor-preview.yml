@@ -1,0 +1,96 @@
+name: Clipboard 1.5.0 Beta 1
+on:
+  push:
+    branches: ['preview/1.5.0-monitor.1']
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: '031b0e03fbb4989d26f9e7bc2fa2d11bb95b2830'
+  TAG: 'preview-1.5.0-monitor.1'
+
+jobs:
+  package:
+    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.1'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check the preview source and build number
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
+          grep -qx '    CURRENT_PROJECT_VERSION: 84' project.yml
+      - name: Select Xcode 26
+        run: |
+          developer_dir="$(python3 -c '
+          import pathlib, re
+          apps = [(tuple(map(int, m[1].split("."))), p) for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if (m := re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", p.name))]
+          print(max(apps)[1] / "Contents/Developer")
+          ')"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Archive both device packages and check embedded keyboard, metadata and signatures
+        run: GITHUB_RUN_NUMBER=84 bash scripts/package-ipa.sh 1.5.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monitor-beta1
+          path: build/release/
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: monitor-beta1
+          path: release
+      - name: Publish only the new monitoring prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          for mode in local resign; do
+            asset="Clipboard-1.5.0-$mode.ipa"
+            test -s "$asset"
+            sha256sum --check "$asset.sha256"
+            unzip -tq "$asset"
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          **全能签请选 [Clipboard-1.5.0-local.ipa](https://github.com/chkf/ClipBoard/releases/download/preview-1.5.0-monitor.1/Clipboard-1.5.0-local.ipa)**。原先使用共享组的用户请选 `-resign.ipa`。沿用原签名标识和包类型并保留键盘扩展。基础键盘支持 iOS 26 及以上，自动监听需要 iOS 27。
+          
+          ### 试用自动保存文本
+          
+          1. 在主 App 打开「复制监听」。全能签本地版先点「存入键盘」，在 Clipboard 键盘确认配对。
+          2. 在快捷指令中建立收到 Clipboard 通知时立即运行的自动化，关键词填 `Clipboard 复制事件`。添加「获取剪贴板」，把文本传给 Clipboard 的「保存剪贴板文本」。空值或图片走「跳过此次复制」。
+          3. 关闭「单独允许快捷指令存入」，点「开启后台监听」，允许通知和使用期间定位。可先用「5 秒后发测试通知」验证回传。再到其他 App 间隔几秒复制三段不同的普通文本，查看事件数、保存数和键盘历史。
+          
+          监听默认关闭。定位会话用于维持后台运行，会增加耗电。App 不读取或保存坐标，历史只存本机，通知不含复制内容。密码和验证码也可能被存入，请先停止监听再复制敏感信息。锁屏、强退或系统暂停可能中断监听。快速连续复制可能漏记。
+          
+          ### 测试范围与已知问题
+          
+          - [原提交的模拟器测试](https://github.com/chkf/ClipBoard/actions/runs/48978291594)验证了保存动作、多条历史和配对后自动同步。后台事件依赖非公开接口，尚未在 iOS 27 真机验证。
+          - 已调整键盘切换和空历史提示。独立录屏检查仍未通过，清空记录后切回时可能短暂显示旧内容。介意此问题请继续使用[稳定版](https://github.com/chkf/ClipBoard/releases/latest)。
+          
+          [安装与测试指南](https://github.com/chkf/ClipBoard/blob/preview-1.5.0-monitor.1/README.md) · [改动详情](https://github.com/chkf/ClipBoard/pull/6)
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --prerelease --latest=false --title "Clipboard 1.5.0 Beta 1 · 复制监听" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            Clipboard-1.5.0-{local,resign}.ipa{,.sha256}
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SOURCE"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets
