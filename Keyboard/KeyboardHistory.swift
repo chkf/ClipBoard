@@ -142,15 +142,14 @@ struct KeyboardHistory: View {
     @ViewBuilder private func content(rowHeight: CGFloat) -> some View {
         switch panel {
         case .history:
-            history(rowHeight: rowHeight).overlay {
-                if session.rows.isEmpty {
-                    if let message = session.message ?? session.captureError { note(message) }
-                    else if session.entryPhase == .unavailable && !session.fullAccess {
-                        note("打开「允许完全访问」可记录新内容。")
-                    } else if session.entryPhase == .history && !session.checkingInitialPasteboard {
-                        note(session.fullAccess ? "暂无历史记录" : "打开「允许完全访问」可记录新内容。")
-                    }
-                }
+            // Don't construct a scrolling list for a confirmed empty page.
+            // Keep its notice centered in the same viewport through reconnection.
+            if let notice = session.emptyHistoryNotice {
+                note(notice).accessibilityIdentifier("historyNotice")
+            } else if session.rows.isEmpty {
+                Color.clear
+            } else {
+                history(rowHeight: rowHeight)
             }
         case .actions:
             VStack(spacing: 4) {

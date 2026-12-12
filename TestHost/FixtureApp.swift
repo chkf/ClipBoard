@@ -7,6 +7,7 @@ struct FixtureApp: App {
     @State private var input = ""
     @State private var copyStatus = ""
     @State private var measure = false
+    @State private var pass = 0
     var body: some Scene {
         WindowGroup {
             VStack {
@@ -37,7 +38,7 @@ struct FixtureApp: App {
                 Button("Check clipboard image") {
                     copyStatus = UIPasteboard.general.hasImages ? "Image still on clipboard" : "Image missing"
                 }
-                if ProcessInfo.processInfo.arguments.contains("-TestEmptyPasteboard") {
+                if ProcessInfo.processInfo.arguments.contains("-TestEmptyPasteboard") || (pass == 1 && !measure) {
                     Button("Clear system clipboard") {
                         let board = UIPasteboard.general
                         let before = board.changeCount
@@ -47,14 +48,17 @@ struct FixtureApp: App {
                 }
                 Text(verbatim: copyStatus).accessibilityIdentifier("copyStatus")
                 if ProcessInfo.processInfo.arguments.contains("-MeasureKeyboardSwitch") {
-                    Button(measure ? "Finish measurement" : "Track keyboard") { measure.toggle() }
+                    Button(measure ? "Finish measurement" : "Track keyboard") {
+                        if !measure { pass += 1 }
+                        measure.toggle()
+                    }
                     KeyboardFrameProbe(measure: measure).frame(width: 2, height: 2)
                         .accessibilityIdentifier("keyboardTravel")
                 }
                 if ProcessInfo.processInfo.arguments.contains("-EmptySearch") {
                     EmptySearchField().frame(height: 40)
                 } else {
-                    KeyboardField(text: $input, trackingSwitch: measure).frame(height: 100).border(.secondary)
+                    KeyboardField(text: $input, trackingSwitch: pass > 0).frame(height: 100).border(.secondary)
                 }
                 Text(verbatim: input).accessibilityIdentifier("inserted")
             }
@@ -64,8 +68,9 @@ struct FixtureApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 if measure {
-                    // Identify the measured handoff in the simulator's screen recording.
-                    Color(red: 1, green: 0, blue: 1).frame(width: 54, height: 8)
+                    // Magenta: records. Cyan and green: two consecutive empty entries.
+                    Color(red: pass == 1 ? 1 : 0, green: pass == 1 ? 0 : 1, blue: pass == 3 ? 0 : 1)
+                        .frame(width: 54, height: 8)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
