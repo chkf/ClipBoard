@@ -1,181 +1,39 @@
-name: Clipboard 1.5.0 Beta 2
+name: Clarify the Beta 2 setup guide
 on:
   push:
     branches: ['preview/1.5.0-monitor.2']
-
 permissions:
-  contents: read
-
-env:
-  SOURCE: 'f7fc8913b4c3f641c88a84bd943dcc7295a1970f'
-  TAG: 'preview-1.5.0-monitor.2'
-
+  contents: write
 jobs:
-  package:
-    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.2'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.SOURCE }}
-          persist-credentials: false
-      - name: Check the preview source and build number
-        run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
-          grep -qx '    CURRENT_PROJECT_VERSION: 85' project.yml
-      - name: Select Xcode 26
-        run: |
-          developer_dir="$(python3 -c '
-          import pathlib, re
-          apps = [(tuple(map(int, m[1].split("."))), p) for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if (m := re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", p.name))]
-          print(max(apps)[1] / "Contents/Developer")
-          ')"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$developer_dir" xcodebuild -version
-      - name: Generate Xcode project
-        run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
-      - name: Archive both device packages and check embedded keyboard, metadata and signatures
-        run: GITHUB_RUN_NUMBER=85 bash scripts/package-ipa.sh 1.5.0
-      - uses: actions/upload-artifact@v4
-        with:
-          name: monitor-beta2
-          path: build/release/
-          if-no-files-found: error
-
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        storage: [local, group]
-    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.2'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.SOURCE }}
-          persist-credentials: false
-      - name: Check the preview source and build number
-        run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
-          grep -qx '    CURRENT_PROJECT_VERSION: 85' project.yml
-      - name: Select Xcode 26
-        run: |
-          developer_dir="$(python3 -c '
-          import pathlib, re
-          apps = [(tuple(map(int, m[1].split("."))), p) for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if (m := re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", p.name))]
-          print(max(apps)[1] / "Contents/Developer")
-          ')"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$developer_dir" xcodebuild -version
-      - name: Generate Xcode project
-        run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
-      - name: Simulate SideStore's remapped shared group
-        if: matrix.storage == 'group'
-        run: |
-          group='group.net.chkf.Clipboard.SIDETEST01'
-          plist=/usr/libexec/PlistBuddy
-          "$plist" -c "Set :com.apple.security.application-groups:0 $group" Config/Shared.entitlements
-          for file in Config/App.plist Config/Keyboard.plist; do
-            "$plist" -c 'Add :ALTAppGroups array' "$file"
-            "$plist" -c "Add :ALTAppGroups:0 string $group" "$file"
-          done
-      - name: Configure independent app and extension containers
-        if: matrix.storage == 'local'
-        run: |
-          plist=/usr/libexec/PlistBuddy
-          "$plist" -c 'Delete :com.apple.security.application-groups' Config/Shared.entitlements
-          for file in Config/App.plist Config/Keyboard.plist; do
-            "$plist" -c 'Add :ClipboardPrivateHistory bool true' "$file"
-          done
-      - name: Run unit tests and check three callbacks with empty system clipboard
-        env:
-          CLIPBOARD_TEST_DEVICE: ${{ matrix.storage == 'local' && 'iPhone 17 Pro Max' || 'iPhone 17' }}
-          CLIPBOARD_TEST_APPEARANCE: ${{ matrix.storage == 'local' && 'dark' || 'light' }}
-        run: |
-          set -euo pipefail
-          sed '/^motion_test=/,$d' scripts/test-ios.sh > build-monitor-tests.sh
-          cat >> build-monitor-tests.sh <<'END'
-          "${run_tests[@]}" -only-testing:ClipboardTests \
-            -only-testing:ClipboardUITests/ClipboardUITests/testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard \
-            -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
-          grep -Eq "Test Case .*testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard.*passed" build/tests.log
-          grep -Eq "Test Case .*testThreeEventsWithNoShortcutCallbackExplainsSetup.*passed" build/tests.log
-          END
-          bash build-monitor-tests.sh
-      - name: Export test evidence
-        if: always()
-        run: |
-          if [[ -d build/Tests.xcresult ]]; then
-            xcrun xcresulttool get test-results summary --path build/Tests.xcresult || true
-            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: monitor-tests-${{ matrix.storage }}
-          path: |
-            build/screenshots/
-            build/tests.log
-
-  publish:
-    needs: [package, tests]
+  notes:
+    if: github.repository == 'chkf/ClipBoard' && github.event.before == '309e227d0b3f094a0a89d429f217f82a35808d2c'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
+    timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: monitor-beta2
-          path: release
-      - name: Publish only the new monitoring prerelease
+      - name: Match the iOS 27 notification editor in the existing preview notes only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd release
-          for mode in local resign; do
-            asset="Clipboard-1.5.0-$mode.ipa"
-            test -s "$asset"
-            sha256sum --check "$asset.sha256"
-            unzip -tq "$asset"
-          done
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **全能签普通 P12 请下载 [Clipboard-1.5.0-local.ipa](https://github.com/chkf/ClipBoard/releases/download/preview-1.5.0-monitor.2/Clipboard-1.5.0-local.ipa)**。这是 Build 85，保留原签名标识、包类型和键盘扩展。原先使用共享组的用户选 `-resign.ipa`。
-
-          ### 先配置一次自动保存
-
-          看到三次事件但零条保存，说明只检测到了变化。切入键盘会另读最后一条，安装 IPA 不会替你创建个人自动化。
-
-          1. 在「复制监听」看配对状态。全能签本地版若未配对，点「存入键盘」，切到 Clipboard 键盘再点一次。如显示配对码，请核对一致后允许。
-          2. iOS 27「快捷指令」→「自动化」→「＋」→「通知」，选来源 Clipboard，选「立即运行」。可只选来源，或筛选标题包含「Clipboard 复制事件」。
-          3. 第一个动作选「获取剪贴板」，第二个选 Clipboard 的「保存剪贴板文本」。文本参数选第一个动作的结果，不能选通知。可将空值和非文本分支设为「跳过此次复制」。重签后若显示未知操作，请重新选择。
-          4. 关闭「单独允许快捷指令存入」，开启监听，允许通知和使用期间定位。先复制无敏感信息的短句，点「5 秒后发测试通知」并切到其他 App。测试结果单独显示。
-          5. 不切键盘，间隔几秒复制三段不同的普通文本。回主 App 核对事件、提交通知、回传、保存各增加 3，再切键盘检查三条历史。
-
-          ### 可选的控制中心按钮
-
-          开启「允许快捷指令开启监听」。新建另一条快捷指令，只加「切换复制监听」。长按控制中心空白处，添加「快捷指令」控制并选取它。启动会打开主 App，停止可后台执行。不要把这个动作放进通知自动化。
-
-          ### 范围和限制
-
-          - 监听默认关闭，仅文本，需 iOS 27。历史只存本机，不读取或保存坐标。定位会话耗电，锁屏、强退、系统暂停可能中断。复制密码和验证码前请停止监听。
-          - 事件来源依赖非公开接口。快速复制可能在快捷指令采样前覆盖中间项，无法恢复。此版本改善了设置引导、队列处理和诊断，不能保证逐条保存。
-          - [模拟器和 IPA 验证](https://github.com/chkf/ClipBoard/actions/runs/${{ github.run_id }})使用 iOS 26 与模拟事件。iOS 27 通知自动化、控制中心与全能签重签仍需实机验证。键盘切换时仍可能短暂显示旧内容。
-          - [配置与排查](https://github.com/chkf/ClipBoard/blob/preview-1.5.0-monitor.2/README.md) · [稳定版](https://github.com/chkf/ClipBoard/releases/latest)
-          NOTES
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
-            --prerelease --latest=false --title "Clipboard 1.5.0 Beta 2 · 控制中心与回传诊断" \
-            --notes-file "$RUNNER_TEMP/notes.md" \
-            Clipboard-1.5.0-{local,resign}.ipa{,.sha256}
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SOURCE"
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets
+          python3 - <<'PY'
+          import json, subprocess
+          endpoint = 'repos/chkf/ClipBoard/releases/479527923'
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',path]))
+          release = api(endpoint)
+          assert release['prerelease'] and not release['draft']
+          assert release['tag_name'] == 'preview-1.5.0-monitor.2'
+          assert release['updated_at'] == '2026-12-12T14:11:33Z'
+          assert api('repos/chkf/ClipBoard/git/ref/tags/preview-1.5.0-monitor.2')['object']['sha'] == 'f7fc8913b4c3f641c88a84bd943dcc7295a1970f'
+          body = release['body']
+          previous = "2. iOS 27「快捷指令」→「自动化」→「＋」→「通知」，选来源 Clipboard，选「立即运行」。可只选来源，或筛选标题包含「Clipboard 复制事件」。"
+          actions = "3. 第一个动作选「获取剪贴板」，第二个选 Clipboard 的「保存剪贴板文本」。文本参数选第一个动作的结果，不能选通知。可将空值和非文本分支设为「跳过此次复制」。重签后若显示未知操作，请重新选择。"
+          assert body.count(previous) == body.count(actions) == 1
+          body = body.replace(previous, "2. 在 iOS 27「快捷指令」里添加通知自动化。顶部应显示「我收到来自 Clipboard 的通知时」。打开「自动化」，下方「通知」可以关闭，先不添加筛选条件。Build 85 提示的「立即运行」在这个界面没有单独选项。iPhone 系统设置中需允许 Clipboard 发送通知。")
+          body = body.replace(actions, "3. 点底部「搜索」添加「获取剪贴板」。再搜「保存剪贴板文本」，选带 Clipboard 图标的动作，放在「获取剪贴板」下方。文本参数选上一步蓝色的「剪贴板」输出，不要选通知正文。可将空值和非文本分支设为「跳过此次复制」。重签后若显示未知操作，请重新选择。")
+          body = body.replace('blob/preview-1.5.0-monitor.2/README.md','blob/6e54d717cecfd8308cc063b68cff19d6ff446bf2/README.md')
+          response = json.loads(subprocess.check_output(['gh','api',endpoint,'--method','PATCH','--input','-'],
+              input=json.dumps({'body': body}).encode()))
+          assert response['body'] == body and response['prerelease']
+          assert [a['digest'] for a in response['assets']] == [a['digest'] for a in release['assets']]
+          PY
