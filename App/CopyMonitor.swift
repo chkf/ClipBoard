@@ -1,4 +1,5 @@
 import AppIntents
+import ActivityKit
 import ObjectiveC
 import CoreLocation
 import SwiftUI
@@ -84,6 +85,7 @@ private enum MonitorError: LocalizedError {
     private static let manualKey = "AllowShortcutOnly"
     private static let controlKey = "AllowStartingMonitorFromShortcuts"
     @Published var showSettings = false
+    @Published private(set) var indicatorAvailable = false
     @Published var permitsControl = UserDefaults.standard.bool(forKey: controlKey) {
         didSet { UserDefaults.standard.set(permitsControl, forKey: Self.controlKey) }
     }
@@ -144,18 +146,59 @@ private enum MonitorError: LocalizedError {
         problem = nil
     }
 
+    func refreshIndicator() {
+        indicatorAvailable = MonitorLiveSession.hasIndicator
+    }
+
+    func prepareControl() async {
+        guard !starting, !running, UIApplication.shared.applicationState == .active else { return }
+        problem = nil
+        if MonitorLiveSession.hasIndicator {
+            await MonitorLiveSession.endOrphans()
+        } else if permitsControl && !manual {
+            guard MonitorLiveSession.widgetInstalled else {
+                problem = "重签时请保留实时活动扩展 ClipboardStatus。"
+                return
+            }
+            guard MonitorLiveSession.allowed else {
+                problem = "请在系统设置中允许 Clipboard 实时活动。"
+                return
+            }
+            do {
+                try MonitorLiveSession.prepare()
+                for _ in 0..<20 {
+                    if MonitorLiveSession.isPrepared { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            } catch { problem = liveActivityError(error) }
+        }
+        refreshIndicator()
+    }
+
+    private func liveActivityError(_ error: Error) -> String {
+        #if DEBUG && targetEnvironment(simulator)
+        print("Simulator ActivityKit request failed: \(error)")
+        #endif
+        if let reason = error as? ActivityAuthorizationError, case .visibility = reason {
+            return "系统拒绝在后台新建实时活动。请先在复制监听页点「准备后台开关」。"
+        }
+        return "无法启动实时活动。请检查权限和扩展，或在复制监听页点「准备后台开关」。"
+    }
+
     // Background-only control. Never queue a deferred foreground start, ask for
     // user permissions, or navigate to a view from this path.
     func toggleFromShortcut() async -> String {
         if control == .stop {
-            stop()
+            stop(keepReady: permitsControl)
             await endingActivity?.value
+            refreshIndicator()
             return "复制监听已停止。"
         }
         // If iOS killed the host but left its visible indicator, the next
         // tap means stop. Do not restart monitoring behind an old indicator.
-        if MonitorLiveSession.hasIndicator {
+        if MonitorLiveSession.hasIndicator && !MonitorLiveSession.isPrepared {
             await MonitorLiveSession.endOrphans()
+            refreshIndicator()
             return "上次监听已结束，已关闭实时活动。"
         }
         guard #available(iOS 27.0, *) else { return "后台复制监听需要 iOS 27。" }
@@ -210,7 +253,7 @@ private enum MonitorError: LocalizedError {
         guard MonitorLiveSession.allowed else { return "请在系统设置中允许 Clipboard 实时活动。" }
         let session: MonitorLiveSession
         do { session = try MonitorLiveSession() }
-        catch { return "实时活动未能启动，请检查权限与重签时保留的扩展。" }
+        catch { return liveActivityError(error) }
         liveSession = session
         session.observe { [weak self] message in
             guard let self, self.run == cycle else { return }
@@ -245,6 +288,11 @@ private enum MonitorError: LocalizedError {
     func start() async {
         guard !starting, !running, !manual else { return }
         guard #available(iOS 27.0, *) else { problem = "通知自动化需要 iOS 27。"; return }
+        if MonitorLiveSession.hasIndicator {
+            await MonitorLiveSession.endOrphans()
+            refreshIndicator()
+            guard !starting, !running, !manual else { return }
+        }
         problem = nil
         starting = true
         let cycle = run
@@ -322,6 +370,7 @@ private enum MonitorError: LocalizedError {
     }
 
     @objc private func foreground() {
+        refreshIndicator()
         if let location { resumeIfAuthorized(location) }
         Task {
             if running {
@@ -332,7 +381,7 @@ private enum MonitorError: LocalizedError {
         }
     }
 
-    func stop(_ message: String? = nil) {
+    func stop(_ message: String? = nil, keepReady: Bool = false) {
         run = UUID()
         signals.stop()
         running = false
@@ -340,7 +389,11 @@ private enum MonitorError: LocalizedError {
         source.stop()
         if let session = liveSession {
             liveSession = nil
-            endingActivity = session.close()
+            endingActivity = session.close(keepReady: keepReady)
+            Task {
+                await endingActivity?.value
+                refreshIndicator()
+            }
         }
         location?.stopUpdatingLocation()
         location?.allowsBackgroundLocationUpdates = false
