@@ -6,7 +6,9 @@ import json, os, sys
 devices = json.load(sys.stdin)["devices"]
 requested = os.environ.get("CLIPBOARD_TEST_DEVICE", "iPhone 17")
 major = 27 if os.environ.get("CLIPBOARD_CONTROL_TESTS") == "1" else 26
-versions = sorted((key for key in devices if f".iOS-{major}-" in key),
+runtime = os.environ.get("CLIPBOARD_SIM_RUNTIME")
+versions = sorted((key for key in devices if f".iOS-{major}-" in key and
+                   (not runtime or key.endswith(".iOS-" + runtime.replace(".", "-")))),
                   key=lambda key: tuple(int(n) for n in key.split(".iOS-")[-1].split("-") if n.isdigit()), reverse=True)
 for version in versions:
     phones = [d for d in devices[version] if d["name"].startswith("iPhone") and d["isAvailable"]]
@@ -25,10 +27,11 @@ for result in build/Tests.xcresult build/KeyboardMotion.xcresult; do
   fi
 done
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+# Boot in parallel with the first build on a fresh CI image.
+xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcodebuild -quiet build-for-testing -project Clipboard.xcodeproj -scheme Clipboard \
   -destination "platform=iOS Simulator,id=$device" -destination-timeout 180 -derivedDataPath build/DerivedData \
   CODE_SIGN_IDENTITY=- | tee build/tests.log
-xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl bootstatus "$device" -b
 xcrun simctl ui "$device" appearance "${CLIPBOARD_TEST_APPEARANCE:-light}"
 xcrun simctl install "$device" build/DerivedData/Build/Products/Debug-iphonesimulator/ClipboardTestHost.app
