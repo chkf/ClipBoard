@@ -79,6 +79,10 @@ final class SessionTests: XCTestCase {
             })
             defer { gate.continuation.finish(); session.stop() }
             XCTAssertNil(session.emptyHistoryNotice, "An unknown page is not empty")
+            session.preparePreview(fullAccess: true)
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            XCTAssertNil(session.store)
+            XCTAssertFalse(session.loaded)
             session.start(fullAccess: true)
             XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
             XCTAssertFalse(session.loaded)
@@ -126,6 +130,9 @@ final class SessionTests: XCTestCase {
         })
         defer { writerGate.continuation.finish(); session.stop(); try? FileManager.default.removeItem(at: directory) }
 
+        session.preparePreview(fullAccess: true)
+        XCTAssertEqual(session.rows.map(\.preview), expected)
+        XCTAssertNil(session.store)
         session.start(fullAccess: true, captureEnabled: false)
         XCTAssertEqual(session.rows.map(\.preview), expected)
         XCTAssertNil(session.emptyHistoryNotice)

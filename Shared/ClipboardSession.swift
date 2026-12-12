@@ -69,6 +69,26 @@ final class ClipboardSession: ObservableObject {
         return entryPhase == .history ? "暂无历史记录" : nil
     }
 
+    // The system may snapshot the initial hosting view before viewWillAppear.
+    // Supply its real, read-only page before constructing the SwiftUI hierarchy.
+    // No pasteboard, writes, transfer task or periodic timer until start().
+    func preparePreview(fullAccess: Bool) {
+        guard monitor == nil, entryPhase == .preparing else { return }
+        guard let openingPage, let page = try? openingPage() else { return }
+        self.fullAccess = fullAccess
+        showOpeningPage(page)
+    }
+
+    private func showOpeningPage(_ page: HistoryStore.OpeningPage) {
+        settings = page.settings
+        categories = page.categories
+        rows = page.rows
+        category = ClipCategory.all.id
+        ordinaryCount = 0
+        lastPrune = .distantPast
+        entryPhase = .history
+    }
+
     func start(fullAccess: Bool, captureEnabled: Bool = true) {
         let resuming = !active
         if monitor != nil, fullAccess == self.fullAccess, captureEnabled == self.captureEnabled {
@@ -84,13 +104,7 @@ final class ClipboardSession: ObservableObject {
             let retained = rows.prefix(60).filter { $0.isRetained(after: cutoff) }
             if rows != retained { rows = retained }
         } else if let openingPage, let page = try? openingPage() {
-            settings = page.settings
-            categories = page.categories
-            rows = page.rows
-            category = ClipCategory.all.id
-            ordinaryCount = 0
-            lastPrune = .distantPast
-            entryPhase = .history
+            showOpeningPage(page)
         } else {
             clearPresentation()
         }

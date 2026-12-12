@@ -54,6 +54,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        session.preparePreview(fullAccess: hasFullAccess)
         let keyboard = KeyboardHistory(session: session, presentation: presentation,
             select: { [weak self] row in
                 guard let self else { return }
@@ -97,6 +98,10 @@ final class KeyboardViewController: UIInputViewController {
             host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
         host.didMove(toParent: self)
+        UIView.performWithoutAnimation {
+            self.view.layoutIfNeeded()
+            host.view.layoutIfNeeded()
+        }
         registerForTraitChanges([UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) {
             (controller: KeyboardViewController, _: UITraitCollection) in controller.updateHeight()
         }

@@ -179,7 +179,22 @@ def inspect_recording(video, surface, native, empty):
                     continue
                 color = tuple(c > 180 for c in frame[p:p+3])
                 if color in tracks and all(abs(frame[p+i] - frame[p+i-24*3]) < 30 for i in range(3)):
-                    tracks[color].observe(frame, number)
+                    track = tracks[color]
+                    try:
+                        track.observe(frame, number)
+                    except ValueError:
+                        # Keep the actual failing frame. The movie may never be
+                        # exported if the initial, full-rate inspection fails.
+                        path = Path("build/screenshots/KeyboardMotion") / f"handoff-failure-{number}.ppm"
+                        path.write_bytes(f"P6\n{w} {h}\n255\n".encode() + frame)
+                        gray = frame[::3]
+                        detail = ""
+                        if hasattr(track.surface, "notice"):
+                            score, shift = max((track.surface.notice.score(gray, d), d) for d in range(-32, 33))
+                            detail = f", best notice score={score:.3f} at {shift} pt"
+                        print(f"Failed handoff: marker={color}, frame={number}, first={track.first}, "
+                              f"last native={track.last_native}, Clipboard frames={len(track.offsets)}{detail}", flush=True)
+                        raise
                     break
             number += 1
     finally:
