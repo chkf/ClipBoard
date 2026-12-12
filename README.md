@@ -1,10 +1,12 @@
-# Clipboard
+# Clipboard 1.5.0 Beta 1
+
+后台监听试用版。iOS 27 真机监听尚待验证，切换键盘仍可能短暂显示旧内容。请勿用敏感文本测试。[稳定版](https://github.com/chkf/ClipBoard/releases/latest)
 
 iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard，可以保存当前剪贴板、按分类浏览历史、回填文本或取回图片。
 
 ## 安装
 
-1. 在发布页下载 `Clipboard-版本-local.ipa`，用全能签重签整个 IPA，保留键盘扩展。用自己的 Apple ID 安装时，也可以在 SideStore 导入并保留扩展。[下载 Clipboard](https://github.com/chkf/ClipBoard/releases/latest) · [SideStore 安装指南](https://docs.sidestore.io/)
+1. 在发布页下载 `Clipboard-版本-local.ipa`，用全能签重签整个 IPA，保留键盘扩展。用自己的 Apple ID 安装时，也可以在 SideStore 导入并保留扩展。[下载 Clipboard](https://github.com/chkf/ClipBoard/releases/tag/preview-1.5.0-monitor.1) · [SideStore 安装指南](https://docs.sidestore.io/)
 2. 在 iPhone「设置」→「通用」→「键盘」→「键盘」中添加 Clipboard，再打开「允许完全访问」。系统询问是否允许粘贴时选「允许粘贴」。
 3. 复制一段文字，在备忘录等 App 的输入框里长按地球键切到 Clipboard，点记录即可插入。
 
@@ -53,7 +55,7 @@ iOS 26 及以上版本的本地剪贴板键盘。在输入框里切到 Clipboard
 ```sh
 xcodegen generate
 bash scripts/test-ios.sh
-bash scripts/package-ipa.sh 1.4.2
+bash scripts/package-ipa.sh 1.5.0
 ```
 
 真机 IPA 和 SHA-256 校验文件位于 `build/release/`。GitHub Actions 会在无共享组和有共享组的模拟器上测试真实键盘、主 App 和独立宿主，验证两个包中主 App 与扩展的签名。从 main 手动运行 iOS 工作流并勾选 publish 即可在检查通过后发布。
