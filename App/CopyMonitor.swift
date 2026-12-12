@@ -12,10 +12,10 @@ struct SaveClipboardText: AppIntent {
     static var openAppWhenRun = false
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    @Parameter(title: "文本") var text: String
+    @Parameter(title: "文本") var text: String?
 
     @MainActor func perform() async throws -> some IntentResult {
-        try await CopyMonitor.shared.accept(text)
+        try await CopyMonitor.shared.accept(text ?? "")
         return .result()
     }
 }
@@ -113,6 +113,7 @@ private enum MonitorError: LocalizedError {
     private var previousKey: String?
     private var previousDate = Date.distantPast
     private var issued = Set<String>()
+    private var retryTask: Task<Void, Never>?
     @Published private(set) var starting = false
     @Published private(set) var running = false
     @Published private(set) var testResult: String?
@@ -396,6 +397,8 @@ private enum MonitorError: LocalizedError {
 
     func stop(_ message: String? = nil, keepReady: Bool = false) {
         run = UUID()
+        retryTask?.cancel()
+        retryTask = nil
         signals.stop()
         running = false
         starting = false
@@ -448,11 +451,41 @@ private enum MonitorError: LocalizedError {
 
     private func signal(test: Bool = false) {
         guard running, UIApplication.shared.isProtectedDataAvailable else { return }
+        let previousRetry = signals.pendingRetry
         guard let event = signals.signal(test: test) else {
             if test { testResult = "仍有事件等待回传，请稍后重试。" }
             return
         }
+        retryTask?.cancel()
+        retryTask = nil
+        if let previousRetry { clear([previousRetry.notificationID]) }
         detected = signals.count
+        post(event)
+    }
+
+    // Ask the existing automation to sample again, at most once for the
+    // latest copy. Never read the pasteboard or put its value in a notification.
+    private func retryEmpty(_ event: CopySignals.Event) {
+        guard running, !event.isTest, !event.isRetry else { return }
+        let cycle = run
+        retryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(600)) }
+            catch { return }
+            guard let self, self.run == cycle, self.running,
+                  UIApplication.shared.isProtectedDataAvailable, !Task.isCancelled,
+                  let followup = self.signals.retry(event) else { return }
+            self.progress.retried += 1
+            self.post(followup)
+        }
+    }
+
+    private func post(_ event: CopySignals.Event) {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["CLIPBOARD_TEST_BATCH"] != nil {
+            progress.submitted += 1
+            return
+        }
+        #endif
         let content = UNMutableNotificationContent()
         content.title = Self.trigger
         content.body = Self.trigger + " · 等待快捷指令保存文本。"
@@ -462,17 +495,18 @@ private enum MonitorError: LocalizedError {
         let cycle = run
         issued.insert(event.notificationID)
         Task {
-            guard cycle == run else { return }
+            guard cycle == run, issued.contains(event.notificationID) else { return }
             do {
                 try await notifications.add(request)
                 if cycle == run && !event.isTest { progress.submitted += 1 }
                 if cycle != run || !issued.contains(event.notificationID) { clear([event.notificationID]); return }
-                try await Task.sleep(for: .seconds(30))
+                let remaining = max(0, 30 - Date().timeIntervalSince(event.date))
+                try await Task.sleep(for: .seconds(remaining))
                 guard cycle == run, issued.contains(event.notificationID) else { return }
                 if event.isTest { testResult = "测试未收到回传。请检查通知自动化、动作参数和权限。" }
                 else { progress.expired += 1 }
             } catch {
-                guard cycle == run else { return }
+                guard cycle == run, issued.contains(event.notificationID) else { return }
                 if event.isTest { testResult = "未能发送测试通知。" }
                 else { problem = "未能发送复制通知。" }
             }
@@ -493,16 +527,24 @@ private enum MonitorError: LocalizedError {
 
     func accept(_ text: String) async throws {
         guard UIApplication.shared.isProtectedDataAvailable else { throw MonitorError.locked }
-        let event = signals.claim()
-        guard manual || event != nil else { throw MonitorError.inactive }
+        let event = signals.claim(empty: text.isEmpty)
+        guard manual || event != nil else {
+            guard running else { throw MonitorError.inactive }
+            progress.ignored += 1
+            return
+        }
         if let event {
             clear([event.notificationID])
             if !event.isTest { progress.returned += 1 }
         }
         guard !text.isEmpty else {
-            if event?.isTest == true { testResult = "测试未返回文本。" }
-            else if event != nil { progress.empty += 1 }
-            throw MonitorError.empty
+            guard let event else { throw MonitorError.empty }
+            if event.isTest { testResult = "测试未返回文本。" }
+            else if !event.isRetry {
+                progress.empty += 1
+                retryEmpty(event)
+            }
+            return
         }
         let now = Date()
         let clip = PreparedClip.text(text)
@@ -521,7 +563,10 @@ private enum MonitorError: LocalizedError {
             try await CaptureInbox.shared.save(item)
             if cycle == run {
                 if event?.isTest == true { testResult = "测试文本已保存，仍需在其他 App 复制验证。" }
-                else { saved += 1 }
+                else {
+                    saved += 1
+                    if event?.isRetry == true { progress.recovered += 1 }
+                }
                 problem = nil
             }
             // Once durable, the callback can finish. For the live session, let the
@@ -542,16 +587,26 @@ private enum MonitorError: LocalizedError {
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    // Inject only the event boundary the iOS 26 simulator cannot supply.
-    // Real App Intent, FIFO claims, persistence and extension run below it.
+    // Simulate the event and Shortcuts notification transport. Use the real
+    // App Intent, retry task, storage and extension for every callback.
     func simulateBatch(_ prefix: String) async throws {
         guard !running, !starting, !manual, saved == 0 else { return }
         signals.start()
         running = true
         defer { stop() }
         for suffix in ["A", "B", "C"] {
-            guard signals.signal() != nil else { throw MonitorError.inactive }
+            guard let original = signals.signal() else { throw MonitorError.inactive }
             detected = signals.count
+            post(original)
+            if suffix == "B" {
+                var emptyAction = SaveClipboardText()
+                emptyAction.text = ""
+                _ = try await emptyAction.perform()
+                await retryTask?.value
+                guard signals.pendingRetry?.id == original.id, progress.retried == 1 else {
+                    throw MonitorError.inactive
+                }
+            }
             var action = SaveClipboardText()
             action.text = prefix + suffix
             _ = try await action.perform()

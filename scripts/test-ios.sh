@@ -54,6 +54,8 @@ if [[ "${CLIPBOARD_MONITOR_TESTS:-0}" == 1 ]]; then
     -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
   grep -Eq "Test Case .*testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard.*passed" build/tests.log
   grep -Eq "Test Case .*testThreeEventsWithNoShortcutCallbackExplainsSetup.*passed" build/tests.log
+  grep -Eq "Test Case .*testOnlyLatestEmptyCopyRetriesOnceWithOriginalIdentity.*passed" build/tests.log
+  grep -Eq "Test Case .*testNewCopyCancelsDelayedOrQueuedRetry.*passed" build/tests.log
   exit 0
 fi
 motion_test=ClipboardUITests/ClipboardUITests/testSystemKeyboardSwitchKeepsFrameSteady

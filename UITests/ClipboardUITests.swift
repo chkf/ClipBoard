@@ -569,7 +569,11 @@ final class ClipboardUITests: XCTestCase {
         let saved = app.staticTexts["savedCount"]
         XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
-        XCTAssertEqual(app.staticTexts["returnedCount"].label, "快捷指令回传 3", app.debugDescription)
+        XCTAssertEqual(app.staticTexts["copyEvents"].label, "检测到事件 3 · 已提交通知 4", app.debugDescription)
+        XCTAssertEqual(app.staticTexts["returnedCount"].label, "快捷指令回传 4", app.debugDescription)
+        XCTAssertEqual(app.staticTexts["retryCount"].label, "空回传 1 · 重试 1 · 重试补存 1", app.debugDescription)
+        XCTAssertFalse(app.staticTexts["monitorHint"].exists, app.debugDescription)
+        screenshot("RecoveredSecondCopy", in: app)
         let deliver = app.buttons["deliverCopies"]
         let usesLocalInbox = deliver.exists
         if usesLocalInbox {

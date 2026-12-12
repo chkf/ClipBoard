@@ -57,8 +57,12 @@ struct MonitorView: View {
                 .accessibilityIdentifier("copyEvents")
             Text("快捷指令回传 \(monitor.progress.returned)").accessibilityIdentifier("returnedCount")
             Text("已保存文本 \(monitor.saved)").accessibilityIdentifier("savedCount")
-            if monitor.progress.skipped + monitor.progress.empty + monitor.progress.duplicates + monitor.progress.expired > 0 {
-                Text("跳过 \(monitor.progress.skipped) · 空值 \(monitor.progress.empty) · 重复 \(monitor.progress.duplicates) · 超时 \(monitor.progress.expired)")
+            if monitor.progress.empty > 0 {
+                Text("空回传 \(monitor.progress.empty) · 重试 \(monitor.progress.retried) · 重试补存 \(monitor.progress.recovered)")
+                    .font(.subheadline).accessibilityIdentifier("retryCount")
+            }
+            if monitor.progress.skipped + monitor.progress.ignored + monitor.progress.duplicates + monitor.progress.expired > 0 {
+                Text("跳过 \(monitor.progress.skipped) · 未匹配 \(monitor.progress.ignored) · 重复 \(monitor.progress.duplicates) · 超时 \(monitor.progress.expired)")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             if let message = monitor.problem {
@@ -103,7 +107,7 @@ struct MonitorView: View {
             Button("打开快捷指令") {
                 if let url = URL(string: "shortcuts://") { openURL(url) }
             }
-            Text("只支持文本。可用「如果」在空值或非文本时改为「跳过此次复制」。快速连拷可能覆盖尚未读取的内容。")
+            Text("只支持文本。最新一次复制传回空值时会再发一次通知，通知和回传次数可能多于复制次数。「跳过此次复制」不会重试。快速连拷可能覆盖尚未读取的内容。")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
     }
