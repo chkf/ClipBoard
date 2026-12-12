@@ -5,8 +5,9 @@ device="$(xcrun simctl list devices available -j | python3 -c '
 import json, os, sys
 devices = json.load(sys.stdin)["devices"]
 requested = os.environ.get("CLIPBOARD_TEST_DEVICE", "iPhone 17")
-versions = sorted((key for key in devices if ".iOS-26-" in key),
-                  key=lambda key: tuple(int(n) for n in key.split(".iOS-")[-1].split("-")), reverse=True)
+major = 27 if os.environ.get("CLIPBOARD_CONTROL_TESTS") == "1" else 26
+versions = sorted((key for key in devices if f".iOS-{major}-" in key),
+                  key=lambda key: tuple(int(n) for n in key.split(".iOS-")[-1].split("-") if n.isdigit()), reverse=True)
 for version in versions:
     phones = [d for d in devices[version] if d["name"].startswith("iPhone") and d["isAvailable"]]
     selected = next((d for d in phones if d["name"] == requested), None)
@@ -14,7 +15,7 @@ for version in versions:
         print(selected["udid"])
         break
 else:
-    raise SystemExit(f"{requested} running iOS 26 is required")
+    raise SystemExit(f"{requested} running iOS {major} is required")
 ')"
 mkdir -p build
 for result in build/Tests.xcresult build/KeyboardMotion.xcresult; do
@@ -34,6 +35,26 @@ xcrun simctl install "$device" build/DerivedData/Build/Products/Debug-iphonesimu
 run_tests=(xcodebuild test-without-building -project Clipboard.xcodeproj -scheme Clipboard
            -destination "platform=iOS Simulator,id=$device" -destination-timeout 180 -derivedDataPath build/DerivedData
            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
+if [[ "${CLIPBOARD_CONTROL_TESTS:-0}" == 1 ]]; then
+  xcrun simctl install "$device" build/DerivedData/Build/Products/Debug-iphonesimulator/Clipboard.app
+  xcrun simctl privacy "$device" grant location net.chkf.Clipboard
+  xcrun simctl location "$device" set 37.3349,-122.0090
+  trap 'xcrun simctl location "$device" clear' EXIT
+  "${run_tests[@]}" -only-testing:ClipboardUITests/BackgroundControlTests \
+    -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
+  for case_name in testNoForegroundWhenNotOptedIn testLiveActivityToggleKeepsOtherAppInFront testSystemLocationAfterForegroundGrace; do
+    grep -Eq "Test Case .*$case_name.*passed" build/tests.log
+  done
+  exit 0
+fi
+if [[ "${CLIPBOARD_MONITOR_TESTS:-0}" == 1 ]]; then
+  "${run_tests[@]}" -only-testing:ClipboardTests \
+    -only-testing:ClipboardUITests/ClipboardUITests/testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard \
+    -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
+  grep -Eq "Test Case .*testKeyboardReceivesShortcutBatchWithAnEmptyPasteboard.*passed" build/tests.log
+  grep -Eq "Test Case .*testThreeEventsWithNoShortcutCallbackExplainsSetup.*passed" build/tests.log
+  exit 0
+fi
 motion_test=ClipboardUITests/ClipboardUITests/testSystemKeyboardSwitchKeepsFrameSteady
 test_status=0
 "${run_tests[@]}" "-skip-testing:$motion_test" -retry-tests-on-failure -test-iterations 2 -resultBundlePath build/Tests.xcresult \

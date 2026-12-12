@@ -23,7 +23,12 @@ import XCTest
         other.launch()
         XCTAssertTrue(other.wait(for: .runningForeground, timeout: 15))
         XCTAssertNotEqual(host.state, .runningForeground)
-        for _ in replies {
+        if fixture == "location" {
+            // Let foreground grace expire. Only the simulator supplies a location.
+            try await Task.sleep(for: .seconds(35))
+        }
+        for index in replies.indices {
+            if fixture == "location", index == 1 { try await Task.sleep(for: .seconds(10)) }
             try await invoke(intent, host: host, other: other)
         }
         // Inspect the trace only after the other app has stayed in front throughout.
@@ -31,6 +36,10 @@ import XCTest
         let label = host.staticTexts["controlTrace"]
         XCTAssertTrue(label.waitForExistence(timeout: 8), host.debugDescription)
         XCTAssertEqual(label.label, replies.map { "background/" + $0 + "|" }.joined())
+    }
+
+    func testSystemLocationAfterForegroundGrace() async throws {
+        try await verify("location", replies: ["复制监听已开启。再次运行可停止。", "复制监听已停止。"])
     }
 
     func testNoForegroundWhenNotOptedIn() async throws {
