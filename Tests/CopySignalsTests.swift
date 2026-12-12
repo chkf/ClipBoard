@@ -1,6 +1,41 @@
 import XCTest
 
 final class CopySignalsTests: XCTestCase {
+    func testControlRespectsUserConsentAndMayAlwaysStop() {
+        XCTAssertEqual(MonitorControl(running: true, starting: false, manual: false, permitted: false), .stop)
+        XCTAssertEqual(MonitorControl(running: false, starting: true, manual: false, permitted: true), .stop)
+        XCTAssertEqual(MonitorControl(running: false, starting: false, manual: true, permitted: true), .manual)
+        XCTAssertEqual(MonitorControl(running: false, starting: false, manual: false, permitted: false), .permission)
+        XCTAssertEqual(MonitorControl(running: false, starting: false, manual: false, permitted: true), .start)
+    }
+
+    func testThreeEventsWithNoShortcutCallbackExplainsSetup() throws {
+        var progress = MonitorProgress()
+        XCTAssertNil(progress.hint(events: 0, saved: 0))
+        progress.submitted = 3
+        XCTAssertTrue(try XCTUnwrap(progress.hint(events: 3, saved: 0)).contains("通知」自动化"))
+        progress.returned = 3
+        progress.skipped = 3
+        XCTAssertTrue(try XCTUnwrap(progress.hint(events: 3, saved: 0)).contains("有效文本"))
+        progress.skipped = 0
+        progress.duplicates = 2
+        XCTAssertTrue(try XCTUnwrap(progress.hint(events: 3, saved: 1)).contains("相同文本"))
+        progress.duplicates = 0
+        XCTAssertNil(progress.hint(events: 3, saved: 3))
+    }
+
+    func testThreeUnansweredCopiesDoNotSynthesizeText() throws {
+        var signals = CopySignals()
+        signals.start()
+        let now = Date()
+        for delay in [0.0, 3, 6] {
+            XCTAssertNotNil(signals.signal(now: now.addingTimeInterval(delay)))
+        }
+        XCTAssertEqual(signals.count, 3)
+        XCTAssertNil(signals.claim(now: now.addingTimeInterval(37)))
+        XCTAssertEqual(signals.count, 3)
+    }
+
     func testProbeIsIndependentOfRealCopyCounts() throws {
         var signals = CopySignals()
         let now = Date()

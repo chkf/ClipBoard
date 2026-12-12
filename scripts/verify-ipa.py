@@ -22,7 +22,9 @@ assert host.get("NSLocationWhenInUseUsageDescription")
 assert host.get("NSLocationDefaultAccuracyReduced") is True
 assert not host.get("NSLocationAlwaysAndWhenInUseUsageDescription")
 assert not ext.get("UIBackgroundModes")
-assert (app / "Metadata.appintents" / "extract.actionsdata").is_file()
+metadata = (app / "Metadata.appintents" / "extract.actionsdata").read_bytes()
+for action in (b"SaveClipboardText", b"SkipClipboardChange", b"ToggleClipboardMonitor"):
+    assert action in metadata, f"App Intent missing from {mode}: {action!r}"
 assert not host.get("NSSupportsLiveActivities")
 assert all("clipboard-collect" not in item.get("CFBundleURLSchemes", []) for item in host.get("CFBundleURLTypes", []))
 assert ext["CFBundleIdentifier"] == host["CFBundleIdentifier"] + ".keyboard"

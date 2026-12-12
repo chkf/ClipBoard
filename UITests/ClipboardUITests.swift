@@ -569,6 +569,7 @@ final class ClipboardUITests: XCTestCase {
         let saved = app.staticTexts["savedCount"]
         XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["returnedCount"].label, "快捷指令回传 3", app.debugDescription)
         let deliver = app.buttons["deliverCopies"]
         let usesLocalInbox = deliver.exists
         if usesLocalInbox {

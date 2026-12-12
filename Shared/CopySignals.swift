@@ -50,3 +50,40 @@ struct CopySignals {
         return pending.removeFirst()
     }
 }
+
+
+enum MonitorControl {
+    case stop, manual, permission, start
+
+    init(running: Bool, starting: Bool, manual: Bool, permitted: Bool) {
+        if running || starting { self = .stop }
+        else if manual { self = .manual }
+        else if !permitted { self = .permission }
+        else { self = .start }
+    }
+}
+
+// Session-only counters. No clipboard values, location data or identifiers here.
+struct MonitorProgress {
+    var submitted = 0
+    var returned = 0
+    var skipped = 0
+    var empty = 0
+    var duplicates = 0
+    var expired = 0
+
+    func hint(events: Int, saved: Int) -> String? {
+        guard events > 0 else { return nil }
+        if returned == 0 && submitted > 0 {
+            return "已提交通知，尚无快捷指令回传。请按下方步骤设置「通知」自动化并选择立即运行。键盘打开时也会读取最后一次复制。"
+        }
+        if skipped + empty > 0 && saved == 0 {
+            return "快捷指令未传回有效文本。请检查「保存剪贴板文本」的输入是否为「获取剪贴板」的结果。"
+        }
+        if duplicates > 0 {
+            return "多次回传了相同文本。快捷指令读取执行时的剪贴板，已覆盖的内容无法恢复。"
+        }
+        if expired > 0 { return "部分通知在 30 秒内未收到回传，请检查自动化是否立即运行。" }
+        return nil
+    }
+}

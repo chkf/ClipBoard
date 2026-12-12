@@ -51,7 +51,9 @@ actor CaptureInbox {
         guard let files = try? entries(), !files.isEmpty || hadMirror else { return }
         do {
             guard let key = try await CaptureMirror.secret(create: true) else { return }
-            let received = Set(try await CaptureMirror.acknowledgements(key: key))
+            // The system may allow a write while a background read is unavailable.
+            // Keep unconfirmed files, and rely on importCapture's event-ID deduplication.
+            let received = Set((try? await CaptureMirror.acknowledgements(key: key)) ?? [])
             var data: [Data] = [], remaining = CaptureMirror.limit
             for file in files.reversed() {
                 let name = file.deletingPathExtension().lastPathComponent

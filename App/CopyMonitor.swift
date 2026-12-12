@@ -82,6 +82,22 @@ private enum MonitorError: LocalizedError {
     static let shared = CopyMonitor()
     static let trigger = "Clipboard 复制事件"
     private static let manualKey = "AllowShortcutOnly"
+    private static let controlKey = "AllowStartingMonitorFromShortcuts"
+    @Published var showSettings = false
+    @Published var permitsControl = UserDefaults.standard.bool(forKey: controlKey) {
+        didSet { UserDefaults.standard.set(permitsControl, forKey: Self.controlKey) }
+    }
+    var control: MonitorControl {
+        MonitorControl(running: running, starting: starting, manual: manual, permitted: permitsControl)
+    }
+    var statusTitle: String {
+        if starting { return "启动中" }
+        if running {
+            if detected > 0 && progress.returned == 0 { return "等待回传" }
+            return saved > 0 ? "已保存 \(saved) 条" : "监听中"
+        }
+        return manual ? "仅快捷指令" : "未开启"
+    }
     private let source = CopyEventSource()
     private var location: CLLocationManager?
     private let notifications = UNUserNotificationCenter.current()
@@ -93,6 +109,8 @@ private enum MonitorError: LocalizedError {
     @Published private(set) var starting = false
     @Published private(set) var running = false
     @Published private(set) var testResult: String?
+    @Published private(set) var progress = MonitorProgress()
+    @Published private(set) var paired = CaptureDelivery.hasDelivered
     @Published private(set) var detected = 0
     @Published private(set) var saved = 0
     @Published private(set) var pending = 0
@@ -157,6 +175,7 @@ private enum MonitorError: LocalizedError {
         manager.pausesLocationUpdatesAutomatically = false
         manager.allowsBackgroundLocationUpdates = true
         manager.startUpdatingLocation()
+        progress = MonitorProgress()
         detected = 0
         testResult = nil
         saved = 0
@@ -245,7 +264,7 @@ private enum MonitorError: LocalizedError {
         detected = signals.count
         let content = UNMutableNotificationContent()
         content.title = Self.trigger
-        content.body = "检测到变化，等待快捷指令保存文本。"
+        content.body = Self.trigger + " · 等待快捷指令保存文本。"
         content.threadIdentifier = "ClipboardChanges"
         content.interruptionLevel = .passive
         let request = UNNotificationRequest(identifier: event.notificationID, content: content, trigger: nil)
@@ -255,11 +274,12 @@ private enum MonitorError: LocalizedError {
             guard cycle == run else { return }
             do {
                 try await notifications.add(request)
+                if cycle == run && !event.isTest { progress.submitted += 1 }
                 if cycle != run || !issued.contains(event.notificationID) { clear([event.notificationID]); return }
                 try await Task.sleep(for: .seconds(30))
                 guard cycle == run, issued.contains(event.notificationID) else { return }
-                if event.isTest { testResult = "测试未收到回传，请检查自动化和剪贴板文本。" }
-                else { problem = "有事件未回传。请检查是否跳过了非文本、自动化是否立即运行。" }
+                if event.isTest { testResult = "测试未收到回传。请检查通知自动化、动作参数和权限。" }
+                else { progress.expired += 1 }
             } catch {
                 guard cycle == run else { return }
                 if event.isTest { testResult = "未能发送测试通知。" }
@@ -274,21 +294,32 @@ private enum MonitorError: LocalizedError {
         guard let event = signals.claim() else { return }
         clear([event.notificationID])
         if event.isTest { testResult = "已收到测试回传，但跳过了保存。" }
+        else {
+            progress.returned += 1
+            progress.skipped += 1
+        }
     }
 
     func accept(_ text: String) async throws {
         guard UIApplication.shared.isProtectedDataAvailable else { throw MonitorError.locked }
         let event = signals.claim()
         guard manual || event != nil else { throw MonitorError.inactive }
-        if let event { clear([event.notificationID]) }
+        if let event {
+            clear([event.notificationID])
+            if !event.isTest { progress.returned += 1 }
+        }
         guard !text.isEmpty else {
             if event?.isTest == true { testResult = "测试未返回文本。" }
+            else if event != nil { progress.empty += 1 }
             throw MonitorError.empty
         }
         let now = Date()
         let clip = PreparedClip.text(text)
         // Collapse an echoed change from our own named delivery board.
-        if event?.isTest == false, previousKey == clip.key, now.timeIntervalSince(previousDate) < 2 { return }
+        if event?.isTest == false, previousKey == clip.key, now.timeIntervalSince(previousDate) < 2 {
+            progress.duplicates += 1
+            return
+        }
         if event?.isTest == false {
             previousKey = clip.key
             previousDate = now
@@ -297,11 +328,17 @@ private enum MonitorError: LocalizedError {
         let cycle = run
         do {
             try await CaptureInbox.shared.save(item)
-            await refreshPending()
             if cycle == run {
                 if event?.isTest == true { testResult = "测试文本已保存，仍需在其他 App 复制验证。" }
                 else { saved += 1 }
                 problem = nil
+            }
+            // Once durable, the callback can finish. For the live session, let the
+            // inbox coalesce mirror updates without delaying the next shortcut.
+            if running, event?.isTest == false, local {
+                Task { await self.refreshPending() }
+            } else {
+                await refreshPending()
             }
         } catch {
             if cycle == run {
@@ -313,8 +350,29 @@ private enum MonitorError: LocalizedError {
         }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // Inject only the event boundary the iOS 26 simulator cannot supply.
+    // Real App Intent, FIFO claims, persistence and extension run below it.
+    func simulateBatch(_ prefix: String) async throws {
+        guard !running, !starting, !manual, saved == 0 else { return }
+        signals.start()
+        running = true
+        defer { stop() }
+        for suffix in ["A", "B", "C"] {
+            guard signals.signal() != nil else { throw MonitorError.inactive }
+            detected = signals.count
+            var action = SaveClipboardText()
+            action.text = prefix + suffix
+            _ = try await action.perform()
+            try await Task.sleep(for: .milliseconds(160))
+        }
+        await refreshPending()
+    }
+    #endif
+
     func refreshPending() async {
         guard local else { return }
+        paired = CaptureDelivery.hasDelivered
         await CaptureInbox.shared.updateMirror()
         do { pending = try await CaptureInbox.shared.entries().count }
         catch { problem = "暂时无法读取待存记录。" }

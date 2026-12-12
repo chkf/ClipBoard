@@ -47,13 +47,13 @@ struct KeyboardSetupView: View {
                             Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
                         }.padding(20).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
                     }.buttonStyle(.plain).accessibilityIdentifier("manageCategories")
-                    NavigationLink {
-                        MonitorView(monitor: monitor)
+                    Button {
+                        monitor.showSettings = true
                     } label: {
                         HStack {
                             Label("复制监听", systemImage: "doc.on.clipboard").font(.headline)
                             Spacer()
-                            Text(monitor.running ? "监听中" : monitor.manual ? "仅快捷指令" : "未开启")
+                            Text(monitor.statusTitle)
                                 .foregroundStyle(monitor.running ? Color.green : Color.secondary)
                             Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
                         }.padding(20).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
@@ -65,6 +65,9 @@ struct KeyboardSetupView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Clipboard")
+            .navigationDestination(isPresented: $monitor.showSettings) {
+                MonitorView(monitor: monitor)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("键盘设置", systemImage: "gearshape") { panel = .settings }
