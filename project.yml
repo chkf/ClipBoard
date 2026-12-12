@@ -10,7 +10,7 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     MARKETING_VERSION: 1.5.0
-    CURRENT_PROJECT_VERSION: 85
+    CURRENT_PROJECT_VERSION: 86
     CLIPBOARD_BUNDLE_ID: net.chkf.Clipboard
     CLIPBOARD_APP_GROUP: group.$(CLIPBOARD_BUNDLE_ID)
     CODE_SIGN_STYLE: Automatic
@@ -18,7 +18,7 @@ targets:
   Clipboard:
     type: application
     platform: iOS
-    sources: [App, Shared/ClipboardInputMode.swift, Shared/CategoryRequest.swift, Shared/HistoryContainer.swift, Shared/Database.swift, Shared/History.swift, Shared/HistoryOrganization.swift, Shared/CopySignals.swift, Shared/CaptureMirror.swift, Shared/CaptureLink.swift, Shared/Pasteboard.swift, Shared/ImageContent.swift, Resources]
+    sources: [App, MonitorKit/MonitorAttributes.swift, Shared/ClipboardInputMode.swift, Shared/CategoryRequest.swift, Shared/HistoryContainer.swift, Shared/Database.swift, Shared/History.swift, Shared/HistoryOrganization.swift, Shared/CopySignals.swift, Shared/CaptureMirror.swift, Shared/CaptureLink.swift, Shared/Pasteboard.swift, Shared/ImageContent.swift, Resources]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CLIPBOARD_BUNDLE_ID)
@@ -28,7 +28,19 @@ targets:
     dependencies:
       - target: ClipboardKeyboard
         embed: true
+      - target: ClipboardStatus
+        embed: true
       - sdk: libsqlite3.tbd
+  ClipboardStatus:
+    type: app-extension
+    platform: iOS
+    sources: [StatusWidget, MonitorKit, Resources/PrivacyInfo.xcprivacy]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CLIPBOARD_BUNDLE_ID).status
+        INFOPLIST_FILE: Config/Status.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   ClipboardKeyboard:
     type: app-extension
     platform: iOS

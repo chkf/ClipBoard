@@ -112,10 +112,10 @@ struct MonitorView: View {
                 .accessibilityIdentifier("allowMonitorControl")
             if monitor.permitsControl {
                 Text("在「快捷指令」新建一条指令，只添加 Clipboard 的「切换复制监听」。长按控制中心空白处 → 添加控制 → 快捷指令 → 选取这条指令。")
-                Text("启动时会打开 Clipboard，停止可在后台执行。请勿将切换动作放入上面的通知自动化。")
+                Text("首次先在本页开启再停止一次，允许通知、使用期间定位和实时活动。之后按一次在后台尝试启动，再按一次停止。若系统拒绝，快捷指令会提示原因，不会打开 Clipboard。")
             }
         } header: { Text("控制中心 · 可选") } footer: {
-            Text("允许后，快捷指令可启动定位会话并在本机保存复制的文本。关闭这个授权不会停止当前监听。")
+            Text("请勿把切换动作放入通知自动化。实时活动只显示状态与启动时间。关闭授权不会停止当前监听，需另按一次停止。")
         }
     }
 }

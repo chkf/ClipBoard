@@ -1,20 +1,101 @@
-name: Check iOS 27 shortcut testing support
+name: Clipboard 1.5.0 Beta 3
 on:
   push:
     branches: ['preview/1.5.0-monitor.3']
+
 permissions:
   contents: read
+
+env:
+  SOURCE: 'c786ef50471536846bc8afb111bfbd5e37848547'
+  TAG: 'preview-1.5.0-monitor.3'
+
 jobs:
-  sdk:
-    runs-on: xcode-27
-    timeout-minutes: 5
+  package:
+    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.3'
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
-      - name: Check available simulators and AppIntentsTesting declarations
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check the preview source and build number
         run: |
-          xcodebuild -version
-          xcrun simctl list runtimes
-          command -v xcodegen || true
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          platform=$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
-          find "$sdk/System/Library/Frameworks" "$platform/Developer/Library/Frameworks" -name 'arm64-apple-ios-simulator.swiftinterface' -path '*/AppIntentsTesting.framework/*' -exec grep -E ' (IntentDefinitions|intents:|intent:|subscript|init\(bundleIdentifier:|func run\(|func makeIntent\(|struct AppIntentDefinition|struct ResolvedIntentResult)' {} \; || true
-          xcrun simctl list devices available | grep -E 'iPhone 17|iOS 27'
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
+          grep -qx '    CURRENT_PROJECT_VERSION: 86' project.yml
+      - name: Select Xcode 26
+        run: |
+          developer_dir="$(python3 -c '
+          import pathlib, re
+          apps = [(tuple(map(int, m[1].split("."))), p) for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if (m := re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", p.name))]
+          print(max(apps)[1] / "Contents/Developer")
+          ')"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Archive both device packages and check embedded keyboard, metadata and signatures
+        run: GITHUB_RUN_NUMBER=86 bash scripts/package-ipa.sh 1.5.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monitor-beta3
+          path: build/release/
+          if-no-files-found: error
+
+  background-control:
+    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.3'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check the preview source and build number
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
+          grep -qx '    CURRENT_PROJECT_VERSION: 86' project.yml
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Configure independent app and extension containers
+        run: |
+          plist=/usr/libexec/PlistBuddy
+          "$plist" -c 'Delete :com.apple.security.application-groups' Config/Shared.entitlements
+          for file in Config/App.plist Config/Keyboard.plist; do
+            "$plist" -c 'Add :ClipboardPrivateHistory bool true' "$file"
+          done
+      - name: Exercise the app intent with another app in front
+        env:
+          CLIPBOARD_TEST_DEVICE: iPhone 17
+        run: |
+          set -euo pipefail
+          sed -e '/^motion_test=/,$d' -e 's/iOS-26-/iOS-27-/g' -e 's/iOS 26/iOS 27/g' -e 's/for n in key.split(".iOS-")\[-1\].split("-")/for n in key.split(".iOS-")[-1].split("-") if n.isdigit()/g' scripts/test-ios.sh > build-intent-tests.sh
+          cat >> build-intent-tests.sh <<'END'
+          "${run_tests[@]}" -only-testing:ClipboardUITests/BackgroundControlTests \
+            -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
+          grep -Eq "Test Case .*testNoForegroundWhenNotOptedIn.*passed" build/tests.log
+          grep -Eq "Test Case .*testLiveActivityToggleKeepsOtherAppInFront.*passed" build/tests.log
+          END
+          bash build-intent-tests.sh
+      - name: Export test evidence
+        if: always()
+        run: |
+          if [[ -d build/Tests.xcresult ]]; then
+            xcrun xcresulttool get test-results summary --path build/Tests.xcresult || true
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monitor-control-ios27
+          path: |
+            build/screenshots/
+            build/tests.log
+
