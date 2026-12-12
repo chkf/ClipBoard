@@ -1,0 +1,233 @@
+name: Clipboard 1.5.0 Beta 4
+on:
+  push:
+    branches: ['preview/1.5.0-monitor.4']
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: 'fae2442fea3a28600754cfcd0994c0b49da679f4'
+  TAG: 'preview-1.5.0-monitor.4'
+
+jobs:
+  package:
+    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.4'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check the preview source and build number
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
+          grep -qx '    CURRENT_PROJECT_VERSION: 87' project.yml
+      - name: Select Xcode 26
+        run: |
+          developer_dir="$(python3 -c '
+          import pathlib, re
+          apps = [(tuple(map(int, m[1].split("."))), p) for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if (m := re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", p.name))]
+          print(max(apps)[1] / "Contents/Developer")
+          ')"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Archive both device packages and check embedded keyboard, metadata and signatures
+        run: GITHUB_RUN_NUMBER=87 bash scripts/package-ipa.sh 1.5.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monitor-beta4
+          path: build/release/
+          if-no-files-found: error
+
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [local, group]
+    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.4'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check the preview source and build number
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
+          grep -qx '    CURRENT_PROJECT_VERSION: 87' project.yml
+      - name: Select Xcode 26
+        run: |
+          developer_dir="$(python3 -c '
+          import pathlib, re
+          apps = [(tuple(map(int, m[1].split("."))), p) for p in pathlib.Path("/Applications").glob("Xcode_26*.app") if (m := re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", p.name))]
+          print(max(apps)[1] / "Contents/Developer")
+          ')"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Simulate SideStore's remapped shared group
+        if: matrix.storage == 'group'
+        run: |
+          group='group.net.chkf.Clipboard.SIDETEST01'
+          plist=/usr/libexec/PlistBuddy
+          "$plist" -c "Set :com.apple.security.application-groups:0 $group" Config/Shared.entitlements
+          for file in Config/App.plist Config/Keyboard.plist; do
+            "$plist" -c 'Add :ALTAppGroups array' "$file"
+            "$plist" -c "Add :ALTAppGroups:0 string $group" "$file"
+          done
+      - name: Configure independent app and extension containers
+        if: matrix.storage == 'local'
+        run: |
+          plist=/usr/libexec/PlistBuddy
+          "$plist" -c 'Delete :com.apple.security.application-groups' Config/Shared.entitlements
+          for file in Config/App.plist Config/Keyboard.plist; do
+            "$plist" -c 'Add :ClipboardPrivateHistory bool true' "$file"
+          done
+      - name: Run unit tests and recover an empty second callback with a cleared system clipboard
+        env:
+          CLIPBOARD_TEST_DEVICE: ${{ matrix.storage == 'local' && 'iPhone 17 Pro Max' || 'iPhone 17' }}
+          CLIPBOARD_TEST_APPEARANCE: ${{ matrix.storage == 'local' && 'dark' || 'light' }}
+          CLIPBOARD_MONITOR_TESTS: "1"
+        run: bash scripts/test-ios.sh
+      - name: Export test evidence
+        if: always()
+        run: |
+          if [[ -d build/Tests.xcresult ]]; then
+            xcrun xcresulttool get test-results summary --path build/Tests.xcresult || true
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monitor-tests-${{ matrix.storage }}
+          path: |
+            build/screenshots/
+            build/tests.log
+
+  background-control:
+    if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.4'
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CLIPBOARD_SIM_RUNTIME: '27.2'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check the preview source and build number
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -qx '    MARKETING_VERSION: 1.5.0' project.yml
+          grep -qx '    CURRENT_PROJECT_VERSION: 87' project.yml
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Configure independent app and extension containers
+        run: |
+          plist=/usr/libexec/PlistBuddy
+          "$plist" -c 'Delete :com.apple.security.application-groups' Config/Shared.entitlements
+          for file in Config/App.plist Config/Keyboard.plist; do
+            "$plist" -c 'Add :ClipboardPrivateHistory bool true' "$file"
+          done
+      - name: Exercise the app intent with another app in front
+        env:
+          CLIPBOARD_TEST_DEVICE: iPhone 17
+          CLIPBOARD_CONTROL_TESTS: "1"
+        run: |
+          xcodebuild -version
+          bash scripts/test-ios.sh
+      - name: Export test evidence
+        if: always()
+        run: |
+          if [[ -d build/Tests.xcresult ]]; then
+            xcrun xcresulttool get test-results summary --path build/Tests.xcresult || true
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monitor-control-ios27
+          path: |
+            build/screenshots/
+            build/tests.log
+
+  publish:
+    needs: [package, tests, background-control]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: monitor-beta4
+          path: release
+      - name: Publish only the new monitoring prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          for mode in local resign; do
+            asset="Clipboard-1.5.0-$mode.ipa"
+            test -s "$asset"
+            sha256sum --check "$asset.sha256"
+            unzip -tq "$asset"
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          **全能签普通 P12 请下载 [Clipboard-1.5.0-local.ipa](https://github.com/chkf/ClipBoard/releases/download/preview-1.5.0-monitor.4/Clipboard-1.5.0-local.ipa)**。这是 Build 87，沿用原签名标识和包类型，请保留 ClipboardKeyboard 键盘扩展和 ClipboardStatus 实时活动扩展。原先使用共享组的用户选 `-resign.ipa`。
+
+          ### 第二条传空时自动重试一次
+
+          - 已有「获取剪贴板」→「保存剪贴板文本」的通知自动化可以沿用。监听时收到空文本不再弹出「没有可保存的文本」。仅当这仍是最新一次复制时，约 0.6 秒后再发一条不含剪贴板内容的通知，正常保存不增加等待。
+          - 新复制、停止监听或锁屏中止会取消待重试请求。不会循环重试。主动「跳过此次复制」、测试通知和单独手动保存不重试。
+          - 可在备忘录间隔 5 秒复制两段不同普通文本，不切换键盘。回「复制监听」看事件、通知、回传、保存的增量。正常是 2、2、2、2。若首次传空一次并补存成功，预期是 2、3、3、2，且显示「空回传 1 · 重试 1 · 重试补存 1」。
+          - 测试会模拟第二次传空及再次回传有效文本，验证历史能进入键盘。真机上的快捷指令能否重新读到文字仍需验证。已被覆盖的文本无法复原，已在执行的自动化也可能迟到。
+
+          ### 从控制中心启停，无需切换到主 App
+
+          1. 首次在 Clipboard 的「复制监听」页打开「允许快捷指令开启监听」，允许实时活动。若尚未授权，请先在 App 内开启一次监听，授予通知和使用期间定位权限，再停止。无需「始终允许」定位。
+          2. 保留原有的通知自动化。另建一条只含「切换复制监听」动作的快捷指令，在控制中心添加「快捷指令」控制并选取它。已有指令可继续用。切勿把开关放进通知自动化。
+          3. 建议首次在「复制监听」页点「准备后台开关」。这会经你确认保留后台定位会话和实时活动，可能有定位指示并耗电。待命期间不接收定位更新或复制事件。换到其他 App 后按一下开关，等实时活动显示「复制监听中」再复制。再按一次停止采集和定位更新，卡片和定位会话回到待命。点「结束待命」可完全关闭。
+          4. 没有待命卡片时会尝试从后台直接新建实时活动。系统可能拒绝，本次启动会提示失败，不会主动打开 Clipboard。卡片过期、被关闭或系统回收后可能需要重新准备。
+          5. 仍需真机验证。静止、锁屏、强退或系统回收可能中断服务。卡片只包含状态和启动时间。实时活动启动不代表每次复制都能保存。可在 App 内手动启动作为备选。
+
+          ### 首次设置通知自动化
+
+          若有事件却一直没有回传，请检查下列配置。切入键盘会另读最后一条，安装 IPA 不会替你创建个人自动化。
+
+          1. 在「复制监听」看配对状态。全能签本地版若未配对，点「存入键盘」，切到 Clipboard 键盘再点一次。如显示配对码，请核对一致后允许。
+          2. iOS 27「快捷指令」→「自动化」→「＋」→「通知」，设置为「我收到来自 Clipboard 的通知时」。打开「自动化」，下方「通知」可以关闭。先不添加筛选条件。系统设置中需允许 Clipboard 发送通知。
+          3. 点底部「搜索」添加「获取剪贴板」，再搜索「保存剪贴板文本」，选带 Clipboard 图标的动作。文本参数选第一个动作的结果，不能选通知。请让空值也进入保存动作，明确要忽略的非文本可用「跳过此次复制」。重签后若显示未知操作，请重新选择。
+          4. 关闭「单独允许快捷指令存入」，开启监听，允许通知和使用期间定位。先复制无敏感信息的短句，点「5 秒后发测试通知」并切到其他 App。测试结果单独显示。
+          5. 不切键盘，间隔几秒复制三段不同的普通文本。回主 App 核对事件和保存各增加 3，发生重试时通知及回传次数可能更多，再切键盘检查三条历史。
+
+          ### 范围和限制
+
+          - 监听默认关闭，仅文本，需 iOS 27。历史只存本机，不读取或保存坐标。定位会话耗电，锁屏、强退、系统暂停可能中断。复制密码和验证码前请停止监听。
+          - 事件来源依赖非公开接口。快速复制可能在快捷指令采样前覆盖中间项，无法恢复。无法保证逐条保存。
+          - [模拟器和 IPA 验证](https://github.com/chkf/ClipBoard/actions/runs/${{ github.run_id }})包括 iOS 26 键盘接收和 iOS 27 App Intents Testing。验证使用在前台准备的后台定位会话、状态卡片与模拟位置，未连接真机复制事件。模拟器曾拒绝在后台直接新建实时活动。iOS 27 通知自动化、控制中心和全能签重签仍需实机验证。键盘切换时仍可能短暂显示旧内容。
+          - [配置与排查](https://github.com/chkf/ClipBoard/blob/preview-1.5.0-monitor.4/README.md) · [稳定版](https://github.com/chkf/ClipBoard/releases/latest)
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --prerelease --latest=false --title "Clipboard 1.5.0 Beta 4 · 空回传自动重试" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            Clipboard-1.5.0-{local,resign}.ipa{,.sha256}
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SOURCE"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,url,assets
