@@ -12,6 +12,17 @@ import Foundation
     private(set) var ready = false
     private(set) var notInUse = false
 
+    var visible: Bool { activity.activityState == .active }
+    static var widgetInstalled: Bool {
+        guard let root = Bundle.main.builtInPlugInsURL,
+              let children = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        else { return false }
+        return children.contains { url in
+            guard url.pathExtension == "appex",
+                  let info = Bundle(url: url)?.object(forInfoDictionaryKey: "NSExtension") as? [String: Any] else { return false }
+            return info["NSExtensionPointIdentifier"] as? String == "com.apple.widgetkit-extension"
+        }
+    }
     static var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
     static var hasIndicator: Bool { !Indicator.activities.isEmpty }
     static func endOrphans() async {
@@ -27,11 +38,12 @@ import Foundation
         lifecycle = Task { [weak self, activity] in
             for await state in activity.activityStateUpdates {
                 guard self != nil, !Task.isCancelled else { return }
-                if state == .dismissed || state == .ended {
+                if state == .dismissed || state == .ended || state == .stale {
                     onFailure("实时活动已关闭，复制监听已停止。")
                     return
                 }
             }
+            if !Task.isCancelled { onFailure("实时活动不可用，复制监听已停止。") }
         }
 
         #if DEBUG && targetEnvironment(simulator)

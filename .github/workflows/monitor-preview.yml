@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE: '03bd4bb481630120af5db24c8ec3b0f85bde4b3f'
+  SOURCE: '1c8c40fed8bf15cefd1c88ae3b6072d5fb09aa10'
   TAG: 'preview-1.5.0-monitor.3'
 
 jobs:
@@ -119,6 +119,9 @@ jobs:
   background-control:
     if: github.repository == 'chkf/ClipBoard' && github.ref == 'refs/heads/preview/1.5.0-monitor.3'
     runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CLIPBOARD_SIM_RUNTIME: '27.2'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -145,7 +148,9 @@ jobs:
         env:
           CLIPBOARD_TEST_DEVICE: iPhone 17
           CLIPBOARD_CONTROL_TESTS: "1"
-        run: bash scripts/test-ios.sh
+        run: |
+          xcodebuild -version
+          bash scripts/test-ios.sh
       - name: Export test evidence
         if: always()
         run: |

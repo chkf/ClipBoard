@@ -206,6 +206,7 @@ private enum MonitorError: LocalizedError {
             default: return "请先在 Clipboard 授权使用 App 期间定位。"
             }
         }
+        guard MonitorLiveSession.widgetInstalled else { return "缺少实时活动扩展，重签时请保留 ClipboardStatus。" }
         guard MonitorLiveSession.allowed else { return "请在系统设置中允许 Clipboard 实时活动。" }
         let session: MonitorLiveSession
         do { session = try MonitorLiveSession() }
@@ -218,9 +219,10 @@ private enum MonitorError: LocalizedError {
 
         // Do not report success merely because Activity.request succeeded.
         let deadline = ContinuousClock.now + .seconds(5)
-        while !session.ready {
+        while !session.ready || !session.visible {
             guard run == cycle, starting, permitsControl, !Task.isCancelled else { return "已取消开启。" }
             if ContinuousClock.now >= deadline {
+                if !session.visible { return "实时活动尚未显示，未开启监听。" }
                 return session.notInUse ? "系统不允许本次后台定位，未开启监听。" : "后台定位未能及时启动，未开启监听。"
             }
             do { try await Task.sleep(for: .milliseconds(100)) }
@@ -231,9 +233,12 @@ private enum MonitorError: LocalizedError {
         do {
             if !skipEventSource { try registerEvents(cycle: cycle) }
         } catch { return error.localizedDescription }
-        beginCollection()
+        // Newly registered events stay gated by running until the visible
+        // activity is up to date. Stop or lock can race the ActivityKit await.
         await session.markRunning()
-        if Task.isCancelled { return "已取消开启。" }
+        guard run == cycle, starting, permitsControl, !Task.isCancelled, session.visible,
+              UIApplication.shared.isProtectedDataAvailable else { return "已取消开启。" }
+        beginCollection()
         return nil
     }
 
