@@ -85,20 +85,20 @@ import UIKit
         private var lastDigest: Data?
         private var checkedCount: Int?
         private var checkedAt = Date.distantPast
-        func receive(into store: HistoryStore) async throws {
-            guard let key = try CaptureMirror.secret(), let source = board("copies", key: key, create: false) else { return }
+        func receive(into store: HistoryStore) async throws -> Bool {
+            guard let key = try CaptureMirror.secret(), let source = board("copies", key: key, create: false) else { return false }
             let count = source.changeCount
-            guard checkedCount != count || Date().timeIntervalSince(checkedAt) >= 8 else { return }
-            guard let encrypted = try await payload(source), encrypted.count <= 2 * limit else { return }
+            guard checkedCount != count || Date().timeIntervalSince(checkedAt) >= 8 else { return false }
+            guard let encrypted = try await payload(source), encrypted.count <= 2 * limit else { return false }
             let digest = Data(SHA256.hash(data: encrypted))
             try Task.checkCancellation()
             checkedCount = count
             checkedAt = Date()
-            guard digest != lastDigest else { return }
+            guard digest != lastDigest else { return false }
             let unsealed = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: encrypted), using: SymmetricKey(data: key),
                                                 authenticating: Data("copies".utf8))
             let items = try PropertyListDecoder().decode([Data].self, from: unsealed)
-            guard items.count <= maximumItems else { return }
+            guard items.count <= maximumItems else { return false }
             var receipts = try await acknowledgements(key: key)
             for data in items {
                 let item = try PropertyListDecoder().decode(CapturedItem.self, from: data)
@@ -110,6 +110,7 @@ import UIKit
                 try put(Array(receipts.suffix(maximumItems * 2)), on: response, key: key, channel: "received")
             }
             lastDigest = digest
+            return !items.isEmpty
         }
     }
 }

@@ -137,7 +137,9 @@ extension HistoryStore {
                     FROM clips c JOIN bodies b ON b.id=c.id LEFT JOIN pins p ON p.id=c.id LEFT JOIN filing f ON f.id=c.id
                     WHERE \(predicate)
                     """,values) > 0 else { return }
-                try db.execute("DELETE FROM clips WHERE id IN (SELECT id FROM undo_rows WHERE step=?)",[.integer(step)])
+                let removed = "id IN (SELECT id FROM undo_rows WHERE step=?)"
+                try recordDeletions(where: removed, values: [.integer(step)], now: now)
+                try db.execute("DELETE FROM clips WHERE " + removed, [.integer(step)])
             }
             try bumpRevision()
         }

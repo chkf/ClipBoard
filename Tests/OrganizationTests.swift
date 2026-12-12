@@ -13,6 +13,21 @@ final class OrganizationTests: XCTestCase {
         return try XCTUnwrap(page.first { $0.preview == text })
     }
 
+    func testDelayedFirstTransferCannotRestoreADeletedKeyboardCopy() async throws {
+        let store = try HistoryStore(directory: directory)
+        let before = Date()
+        let row = try await capture("later delivery", 1, into: store)
+        try await store.organize(.remove(row.id))
+        let delayed = CapturedItem(id: UUID(), date: before, clip: .text("later delivery"))
+        try await store.importCapture(delayed)
+        let empty = try await store.page()
+        XCTAssertTrue(empty.isEmpty)
+        let fresh = CapturedItem(id: UUID(), date: Date().addingTimeInterval(1), clip: delayed.clip)
+        try await store.importCapture(fresh)
+        let restored = try await store.page()
+        XCTAssertEqual(restored.map(\.preview), ["later delivery"])
+    }
+
     func testUndoMoveThenDeleteThenDismissKeyboard() async throws {
         let store = try HistoryStore(directory: directory)
         let row = try await capture("周三见",1,into: store)

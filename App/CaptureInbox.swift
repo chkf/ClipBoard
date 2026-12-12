@@ -3,6 +3,7 @@ import Foundation
 actor CaptureInbox {
     static let shared = CaptureInbox()
     private var history: HistoryStore?
+    func releaseHistory() { history = nil }
     private var folder: URL {
         get throws {
             let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -72,8 +73,13 @@ actor CaptureInbox {
         if let container = try? HistoryContainer.url() {
             if history == nil { history = try HistoryStore(directory: container.appendingPathComponent("History")) }
             if let history {
-                try await history.prune()
-                try await history.importCapture(item)
+                do {
+                    try await history.prune()
+                    try await history.importCapture(item)
+                } catch {
+                    self.history = nil
+                    throw error
+                }
                 return
             }
         }

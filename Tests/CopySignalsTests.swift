@@ -1,6 +1,20 @@
 import XCTest
 
 final class CopySignalsTests: XCTestCase {
+    func testProbeIsIndependentOfRealCopyCounts() throws {
+        var signals = CopySignals()
+        let now = Date()
+        signals.start()
+        let test = try XCTUnwrap(signals.signal(test: true, now: now))
+        XCTAssertTrue(test.isTest)
+        XCTAssertEqual(signals.count, 0)
+        XCTAssertEqual(signals.claim(now: now)?.id, test.id)
+        let copy = try XCTUnwrap(signals.signal(now: now))
+        XCTAssertFalse(copy.isTest)
+        XCTAssertNil(signals.signal(test: true, now: now))
+        XCTAssertEqual(signals.count, 1)
+    }
+
     func testCallbacksAreOneShotAndExpireOnStopOrTimeout() throws {
         var signals = CopySignals()
         let now = Date()

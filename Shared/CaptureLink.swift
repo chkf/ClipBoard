@@ -26,6 +26,10 @@ struct CaptureTicket: Equatable {
         secret = key
         self.proof = proof
     }
+    static func code(for challenge: Data) -> String {
+        let value = SHA256.hash(data: challenge).prefix(3).reduce(0) { ($0 << 8) | Int($1) }
+        return String(format: "%06d", value % 1_000_000)
+    }
     func authenticates(_ identity: Data) -> Bool {
         HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: Data(endpoint.utf8), using: SymmetricKey(data: identity))
     }
@@ -86,11 +90,13 @@ final class CaptureLink: @unchecked Sendable {
         while let chunk = try input.read(upToCount: Self.chunk), !chunk.isEmpty { try await send(chunk) }
         try await send(Data())
     }
-    func receiveItems(into store: HistoryStore, ticket: CaptureTicket) async throws {
+    func receiveItems(into store: HistoryStore, ticket: CaptureTicket, showCode: @MainActor (String) -> Void) async throws {
         try await send(Data("receive".utf8))
         let challenge = try await read()
         guard challenge.count == 32 else { throw HistoryError.unreadable }
-        try await send(CaptureMirror.keyboardProof(for: ticket, challenge: challenge))
+        let proof = await CaptureMirror.keyboardProof(for: ticket, challenge: challenge)
+        if proof.isEmpty { await showCode(CaptureTicket.code(for: challenge)) }
+        try await send(proof)
         let identity = try await read()
         guard identity.count == 32, ticket.authenticates(identity) else { throw HistoryError.unreadable }
         if let current = try await CaptureMirror.secret(), current != identity {

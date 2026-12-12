@@ -9,7 +9,7 @@ import UIKit
     @Published private(set) var ticket: CaptureTicket?
     @Published private(set) var done = false
     @Published private(set) var error: String?
-    @Published private(set) var needsConfirmation = false
+    @Published private(set) var confirmation: String?
     private var approval: CheckedContinuation<Bool, Never>?
     private var invitation: Data?
     private var listener: NWListener?
@@ -62,9 +62,13 @@ import UIKit
                                 HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: challenge, using: SymmetricKey(data: $0))
                             }
                             if !trusted {
-                                self.needsConfirmation = true
+                                guard proof.isEmpty, !Self.hasDelivered, self.cycle == generation else {
+                                    throw HistoryError.unreadable
+                                }
+                                self.confirmation = CaptureTicket.code(for: challenge)
                                 guard await withCheckedContinuation({ self.approval = $0 }) else { return }
                             }
+                            guard self.cycle == generation, !Task.isCancelled else { return }
                             try await link.send(identity)
                             for file in try await CaptureInbox.shared.entries() {
                                 let filename = file.deletingPathExtension().lastPathComponent
@@ -91,7 +95,7 @@ import UIKit
         } catch { self.error = "未能打开本机连接，请重试。" }
     }
     func answer(_ allow: Bool) {
-        needsConfirmation = false
+        confirmation = nil
         let continuation = approval
         approval = nil
         continuation?.resume(returning: allow)
@@ -110,6 +114,7 @@ import UIKit
 struct CaptureDeliveryView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var delivery = CaptureDelivery()
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
@@ -117,8 +122,8 @@ struct CaptureDeliveryView: View {
                 else if let ticket = delivery.ticket {
                     Text("请在下方的 Clipboard 键盘点「存入键盘」。看到其他输入法时，长按地球键选择 Clipboard。")
                     CaptureTicketField(marker: ticket.marker).frame(height: 2).accessibilityHidden(true)
-                    if delivery.needsConfirmation {
-                        Text("请确认下方显示的是 Clipboard 键盘，再允许它接收这批记录。").font(.subheadline)
+                    if let code = delivery.confirmation {
+                        Text("只有下方 Clipboard 键盘显示的配对码同为 " + code + " 时才允许存入。").font(.subheadline).monospacedDigit()
                         Button("允许此次存入") { delivery.answer(true) }.buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("approveLocalReceiver")
                     }
@@ -129,6 +134,9 @@ struct CaptureDeliveryView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("稍后") { dismiss() } } }
         }
         .onAppear { delivery.start() }.onDisappear { delivery.stop() }
+        .onChange(of: phase) { _, value in
+            if value == .background { dismiss(); delivery.stop() }
+        }
         .onChange(of: delivery.done) { _, done in if done { dismiss() } }
     }
 }

@@ -27,7 +27,7 @@ struct MonitorView: View {
                     }
                 }
             } header: {
-                Text(monitor.running ? "正在监听 · 仅文本" : "后台监听 · 实验功能")
+                Text(monitor.running ? (monitor.detected == 0 ? "已开启，等待首次复制" : "正在监听 · 仅文本") : "后台监听 · 实验功能")
             } footer: {
                 Text("使用非公开事件接口和定位会话，会耗电。位置指示会显示，App 不读取坐标。系统暂停、锁屏或退出可能中断监听。请在复制密码、验证码前停止。")
             }
@@ -38,18 +38,19 @@ struct MonitorView: View {
                     Button("存入键盘") { deliver = true }
                         .accessibilityIdentifier("deliverCopies")
                 } header: { Text("本地版") } footer: {
-                    Text("首次请点「存入键盘」配对。随后键盘会尝试自动接收。若有遗漏，回这里手动重试。待存记录在本机保留最多 3 天。")
+                    Text("首次请点「存入键盘」配对。随后键盘会尝试自动接收。若有遗漏，回这里手动重试。超过 3 天的待存记录会在下次同步时清理。")
                 }
             }
 
             Section("设置通知自动化 · iOS 27") {
                 Text("1. 在「快捷指令」新建个人自动化，选择「通知」，来源选 Clipboard，关键词填「Clipboard 复制事件」，选择立即运行。")
-                Text("2. 添加「获取剪贴板」，再把结果作为文本传给 Clipboard 的「保存剪贴板文本」。仅处理文本，建议先判断类型并跳过空值与图片。")
+                Text("2. 添加「获取剪贴板」，再把结果作为文本传给 Clipboard 的「保存剪贴板文本」。仅处理文本，遇到空值或图片时运行「跳过此次复制」。")
                 Text("3. 关闭下方的单独存入开关，开启后台监听。先复制无敏感信息的短句，再发测试通知并切到其他 App。")
                 if monitor.running {
                     Button("5 秒后发测试通知") { monitor.testAfterDelay() }
+                    if let result = monitor.testResult { Text(result).font(.subheadline) }
                 }
-                Text("测试通知也算一次事件。快捷指令读取的是执行时的内容，快速连拷可能漏掉中间项。").foregroundStyle(.secondary)
+                Text("测试不计入上方统计。快捷指令读取的是执行时的内容，快速连拷可能漏掉中间项。").foregroundStyle(.secondary)
             }
             Section {
                 Toggle("单独允许快捷指令存入", isOn: Binding(get: { monitor.manual }, set: monitor.allowShortcuts))

@@ -570,7 +570,8 @@ final class ClipboardUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
         let deliver = app.buttons["deliverCopies"]
-        if deliver.exists {
+        let usesLocalInbox = deliver.exists
+        if usesLocalInbox {
             deliver.tap()
             let receive = app.buttons["receiveBatch"]
             selectClipboard(in: app, expecting: receive)
@@ -591,6 +592,27 @@ final class ClipboardUITests: XCTestCase {
         screenshot("ShortcutBatch", in: fixture)
         tapKeyboard(keys[2], in: fixture)
         XCTAssertEqual(input.value as? String, prefix + "A", fixture.debugDescription)
+
+        // A second batch must arrive without the user tapping delivery again.
+        if usesLocalInbox {
+            fixture.terminate()
+            app.terminate()
+            let next = "Auto-" + String(UUID().uuidString.prefix(5)) + "-"
+            app.launchEnvironment["CLIPBOARD_TEST_BATCH"] = next
+            app.launch()
+            app.buttons["monitorSettings"].tap()
+            XCTAssertTrue(saved.wait(for: \.label, toEqual: "已保存文本 3", timeout: 12), app.debugDescription)
+            fixture.launch()
+            fixture.textViews["input"].tap()
+            let first = historyKey(next + "A", in: fixture)
+            selectClipboard(in: fixture, expecting: first)
+            for suffix in ["B", "C"] {
+                XCTAssertTrue(waitFor(historyKey(next + suffix, in: fixture)), fixture.debugDescription)
+            }
+            screenshot("AutomaticLocalDelivery", in: fixture)
+            tapKeyboard(first, in: fixture)
+            XCTAssertEqual(input.value as? String, next + "A", fixture.debugDescription)
+        }
     }
 
     func testManageCategoryFromContainingApp() {

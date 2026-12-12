@@ -244,7 +244,12 @@ final class KeyboardViewController: UIInputViewController {
         delivery = link
         presentation.receiving = true
         deliveryTask = Task {
-            do { try await link.receiveItems(into: store, ticket: ticket) }
+            do {
+                try await link.receiveItems(into: store, ticket: ticket) { [weak self] code in
+                    guard let self, self.delivery === link else { return }
+                    self.presentation.importMessage = "配对码 " + code
+                }
+            }
             catch { if delivery === link { presentation.importMessage = "未传完的记录仍保存在主 App，可重试。" } }
             link.close()
             if delivery === link { delivery = nil; presentation.receiving = false }

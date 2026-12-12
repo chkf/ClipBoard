@@ -157,6 +157,7 @@ actor HistoryStore {
                     id TEXT PRIMARY KEY, content_key TEXT NOT NULL UNIQUE, preview TEXT NOT NULL,
                     is_image INTEGER NOT NULL, created REAL NOT NULL, updated REAL NOT NULL)
                 """)
+            try database.execute("CREATE TABLE IF NOT EXISTS capture_deletions (content_key TEXT PRIMARY KEY, removed REAL NOT NULL)")
             try database.execute("CREATE TABLE IF NOT EXISTS capture_receipts (id TEXT PRIMARY KEY, received REAL NOT NULL)")
             try database.execute("CREATE INDEX IF NOT EXISTS recency ON clips(updated DESC, id DESC)")
             try database.execute("CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE, pinned REAL NOT NULL)")
@@ -308,6 +309,11 @@ actor HistoryStore {
             let fresh = try db.execute("INSERT OR IGNORE INTO capture_receipts VALUES(?,?)",
                                        [.text(item.id.uuidString), .real(now.timeIntervalSince1970)])
             guard fresh > 0 else { return }
+            // A keyboard may have stored and deleted the general pasteboard
+            // before the same text arrives from the app for the first time.
+            let removed = try db.query("SELECT removed FROM capture_deletions WHERE content_key=?",
+                                       [.text(item.clip.key)]) { $0.real(0) }.first
+            if let removed, timestamp <= removed { return }
             try save(item.clip, timestamp: timestamp)
             try bumpRevision()
         }
@@ -365,8 +371,15 @@ actor HistoryStore {
         try db.execute("UPDATE state SET revision=revision+1 WHERE id=1")
     }
 
+    func recordDeletions(where condition: String, values: [SQLValue], now: Date) throws {
+        try db.execute("INSERT OR REPLACE INTO capture_deletions(content_key, removed) " +
+                       "SELECT content_key,? FROM clips WHERE is_image=0 AND " + condition,
+                       [.real(now.timeIntervalSince1970)] + values)
+    }
+
     func delete(_ id: String? = nil) throws {
         try db.transaction {
+            try recordDeletions(where: id == nil ? "1" : "id=?", values: id.map { [.text($0)] } ?? [], now: Date())
             if let id { try db.execute("DELETE FROM clips WHERE id=?", [.text(id)]) }
             else { try db.execute("DELETE FROM clips") }
             try bumpRevision()
@@ -386,7 +399,9 @@ actor HistoryStore {
 
     func clearUnpinned() throws {
         try db.transaction {
-            if try db.execute("DELETE FROM clips WHERE id NOT IN (SELECT id FROM pins) AND id NOT IN (SELECT id FROM filing)") > 0 { try bumpRevision() }
+            let predicate = "id NOT IN (SELECT id FROM pins) AND id NOT IN (SELECT id FROM filing)"
+            try recordDeletions(where: predicate, values: [], now: Date())
+            if try db.execute("DELETE FROM clips WHERE " + predicate) > 0 { try bumpRevision() }
         }
     }
 
@@ -398,6 +413,8 @@ actor HistoryStore {
     func prune(now: Date = Date()) throws {
         try db.transaction {
             let cutoff = try state().settings.cutoff(at: now)
+            try db.execute("DELETE FROM capture_deletions WHERE removed<=?",
+                           [.real(HistorySettings().cutoff(at: now))])
             let longest = HistorySettings.durations.max() ?? HistorySettings.defaultRetention
             try db.execute("DELETE FROM capture_receipts WHERE received<=?",
                            [.real(HistorySettings(retention: longest).cutoff(at: now))])

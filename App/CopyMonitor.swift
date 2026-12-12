@@ -19,6 +19,16 @@ struct SaveClipboardText: AppIntent {
     }
 }
 
+struct SkipClipboardChange: AppIntent {
+    static var title: LocalizedStringResource = "跳过此次复制"
+    static var description = IntentDescription("在复制通知自动化中，遇到非文本或空值时结束本次等待，不保存任何内容。")
+    static var openAppWhenRun = false
+    @MainActor func perform() async throws -> some IntentResult {
+        CopyMonitor.shared.skip()
+        return .result()
+    }
+}
+
 private enum MonitorError: LocalizedError {
     case inactive, empty, locked, unavailable
     var errorDescription: String? {
@@ -82,6 +92,7 @@ private enum MonitorError: LocalizedError {
     private var issued = Set<String>()
     @Published private(set) var starting = false
     @Published private(set) var running = false
+    @Published private(set) var testResult: String?
     @Published private(set) var detected = 0
     @Published private(set) var saved = 0
     @Published private(set) var pending = 0
@@ -147,6 +158,7 @@ private enum MonitorError: LocalizedError {
         manager.allowsBackgroundLocationUpdates = true
         manager.startUpdatingLocation()
         detected = 0
+        testResult = nil
         saved = 0
         signals.start()
         running = true
@@ -155,6 +167,10 @@ private enum MonitorError: LocalizedError {
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         resumeIfAuthorized(manager)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations _: [CLLocation]) {
+        // The session indicator belongs to iOS. Never inspect the coordinates.
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -168,6 +184,7 @@ private enum MonitorError: LocalizedError {
 
     @objc private func locked() {
         if starting || running { stop("设备已锁定，解锁后可重新开启监听。") }
+        Task { await CaptureInbox.shared.releaseHistory() }
     }
 
     @objc private func foreground() {
@@ -192,6 +209,7 @@ private enum MonitorError: LocalizedError {
         location?.delegate = nil
         location = nil
         previousKey = nil
+        testResult = nil
         clear(Array(issued))
         problem = message
     }
@@ -205,21 +223,25 @@ private enum MonitorError: LocalizedError {
 
     func testAfterDelay() {
         let cycle = run
-        problem = "请在 5 秒内切到其他 App，将用当前剪贴板测试一次。"
+        testResult = "请在 5 秒内切到其他 App，将用当前剪贴板测试一次。"
         Task {
             try? await Task.sleep(for: .seconds(5))
             guard cycle == run, running else { return }
             guard UIApplication.shared.applicationState == .background else {
-                problem = "未切到后台，请重试。"
+                testResult = "未切到后台，请重试。"
                 return
             }
-            problem = nil
-            signal()
+            testResult = "等待测试回传…"
+            signal(test: true)
         }
     }
 
-    private func signal() {
-        guard running, UIApplication.shared.isProtectedDataAvailable, let event = signals.signal() else { return }
+    private func signal(test: Bool = false) {
+        guard running, UIApplication.shared.isProtectedDataAvailable else { return }
+        guard let event = signals.signal(test: test) else {
+            if test { testResult = "仍有事件等待回传，请稍后重试。" }
+            return
+        }
         detected = signals.count
         let content = UNMutableNotificationContent()
         content.title = Self.trigger
@@ -236,14 +258,22 @@ private enum MonitorError: LocalizedError {
                 if cycle != run || !issued.contains(event.notificationID) { clear([event.notificationID]); return }
                 try await Task.sleep(for: .seconds(30))
                 guard cycle == run, issued.contains(event.notificationID) else { return }
-                problem = "未收到快捷指令回传，请检查自动化是否立即运行、输入是否为剪贴板文本。"
+                if event.isTest { testResult = "测试未收到回传，请检查自动化和剪贴板文本。" }
+                else { problem = "有事件未回传。请检查是否跳过了非文本、自动化是否立即运行。" }
             } catch {
                 guard cycle == run else { return }
-                problem = "未能发送复制通知。"
+                if event.isTest { testResult = "未能发送测试通知。" }
+                else { problem = "未能发送复制通知。" }
             }
             signals.discard(event.id)
             clear([event.notificationID])
         }
+    }
+
+    func skip() {
+        guard let event = signals.claim() else { return }
+        clear([event.notificationID])
+        if event.isTest { testResult = "已收到测试回传，但跳过了保存。" }
     }
 
     func accept(_ text: String) async throws {
@@ -251,21 +281,34 @@ private enum MonitorError: LocalizedError {
         let event = signals.claim()
         guard manual || event != nil else { throw MonitorError.inactive }
         if let event { clear([event.notificationID]) }
-        guard !text.isEmpty else { throw MonitorError.empty }
+        guard !text.isEmpty else {
+            if event?.isTest == true { testResult = "测试未返回文本。" }
+            throw MonitorError.empty
+        }
         let now = Date()
         let clip = PreparedClip.text(text)
         // Collapse an echoed change from our own named delivery board.
-        if event != nil, previousKey == clip.key, now.timeIntervalSince(previousDate) < 2 { return }
-        previousKey = clip.key
-        previousDate = now
+        if event?.isTest == false, previousKey == clip.key, now.timeIntervalSince(previousDate) < 2 { return }
+        if event?.isTest == false {
+            previousKey = clip.key
+            previousDate = now
+        }
         let item = CapturedItem(id: event?.id ?? UUID(), date: event?.date ?? now, clip: clip)
         let cycle = run
         do {
             try await CaptureInbox.shared.save(item)
-            if cycle == run { saved += 1; problem = nil }
             await refreshPending()
+            if cycle == run {
+                if event?.isTest == true { testResult = "测试文本已保存，仍需在其他 App 复制验证。" }
+                else { saved += 1 }
+                problem = nil
+            }
         } catch {
-            if cycle == run { previousKey = nil; problem = "文本未能保存，请检查可用空间与共享组。" }
+            if cycle == run {
+                previousKey = nil
+                if event?.isTest == true { testResult = "测试写入失败。" }
+                problem = "文本未能保存，请检查可用空间与共享组。"
+            }
             throw error
         }
     }

@@ -6,6 +6,7 @@ struct CopySignals {
     struct Event {
         let id = UUID()
         let date: Date
+        let isTest: Bool
         var notificationID: String { "Clipboard.change." + id.uuidString }
     }
     private(set) var active = false
@@ -23,14 +24,18 @@ struct CopySignals {
         pending.removeAll()
     }
 
-    mutating func signal(now: Date = Date()) -> Event? {
+    mutating func signal(test: Bool = false, now: Date = Date()) -> Event? {
         guard active else { return nil }
-        if let last, now.timeIntervalSince(last) < 0.12 { return nil }
-        last = now
         pending.removeAll { now.timeIntervalSince($0.date) > 30 }
-        let event = Event(date: now)
+        if test {
+            guard pending.isEmpty else { return nil }
+        } else {
+            if let last, now.timeIntervalSince(last) < 0.12 { return nil }
+            last = now
+            count += 1
+        }
+        let event = Event(date: now, isTest: test)
         pending.append(event)
-        count += 1
         return event
     }
 

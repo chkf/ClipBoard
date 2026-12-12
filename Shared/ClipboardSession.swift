@@ -227,7 +227,7 @@ final class ClipboardSession: ObservableObject {
                     defer { if self.generation == cycle { self.transfer = nil } }
                     guard self.active, self.keyboardAccess?() == true else { return }
                     do {
-                        try await self.receiver.receive(into: store)
+                        guard try await self.receiver.receive(into: store) else { return }
                         guard !Task.isCancelled, self.generation == cycle, self.active else { return }
                         try await self.refresh(store, cycle: cycle)
                     } catch { /* Unacknowledged items stay in the app for manual transfer. */ }
