@@ -191,7 +191,10 @@ def inspect_recording(video, surface, native, empty):
                         detail = ""
                         if hasattr(track.surface, "notice"):
                             score, shift = max((track.surface.notice.score(gray, d), d) for d in range(-32, 33))
-                            detail = f", best notice score={score:.3f} at {shift} pt"
+                            patch = track.surface.notice.patch(gray, 0)
+                            row_score = max(surface.first_row.score(gray, d) for d in range(-5, 6))
+                            detail = (f", best notice score={score:.3f} at {shift} pt, "
+                                      f"center contrast={max(patch) - min(patch)}, previous row score={row_score:.3f}")
                         print(f"Failed handoff: marker={color}, frame={number}, first={track.first}, "
                               f"last native={track.last_native}, Clipboard frames={len(track.offsets)}{detail}", flush=True)
                         raise

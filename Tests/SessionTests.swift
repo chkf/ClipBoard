@@ -96,7 +96,29 @@ final class SessionTests: XCTestCase {
             XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
             try await eventually { session.loaded }
             XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            session.stop(keepingEmptyNotice: true)
+            session.finishDisappearance()
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
+            XCTAssertFalse(session.fullAccess)
+            XCTAssertNil(session.store)
+            session.start(fullAccess: true)
+            XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
         }
+    }
+
+    func testDormantControllerDoesNotDisplayRowsClearedByAnotherController() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HistoryStore(directory: directory)
+        try await store.observe(.text("removed on a different controller"), stamp: .init(boot: 1, count: 1), replacing: nil)
+        let session = ClipboardSession(openingPage: { try HistoryStore.openingPage(in: directory) }, open: { _ in store })
+        defer { session.stop() }
+        session.preparePreview(fullAccess: true)
+        XCTAssertEqual(session.rows.count, 1)
+        try await store.organize(.clearOrdinary)
+        session.start(fullAccess: true)
+        XCTAssertTrue(session.rows.isEmpty)
+        XCTAssertEqual(session.emptyHistoryNotice, "暂无历史记录")
     }
 
     func testNewControllerShowsItsStoredFirstFrameThroughBusyAndDelayedReopen() async throws {

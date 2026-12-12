@@ -19,6 +19,9 @@ final class ClipboardSession: ObservableObject {
     @Published private(set) var category = ClipCategory.all.id
     @Published private(set) var undoAvailable = false
     @Published private(set) var ordinaryCount = 0
+    // Never carry text, categories or access rights through backgrounding.
+    // The non-sensitive empty label can remain while UIKit hands off its snapshot.
+    @Published private var retainingEmptyNotice = false
     private(set) var store: HistoryStore?
     private let keyboardAccess: (() -> Bool)?
     private let pasteboardProviders: @MainActor () -> [NSItemProvider]
@@ -62,6 +65,7 @@ final class ClipboardSession: ObservableObject {
     // record later, but must not hide a confirmed empty page during a handoff.
     var emptyHistoryNotice: String? {
         guard rows.isEmpty else { return nil }
+        if retainingEmptyNotice, entryPhase == .preparing { return "暂无历史记录" }
         if let problem = message ?? captureError { return problem }
         if !fullAccess, entryPhase == .history || entryPhase == .unavailable {
             return "打开「允许完全访问」可记录新内容。"
@@ -100,6 +104,11 @@ final class ClipboardSession: ObservableObject {
             self.fullAccess == fullAccess && self.captureEnabled == captureEnabled
         suspendForSwitch()
         if reuse {
+            // An inactive controller can hold a pre-clear page while another
+            // one has already committed the clear. Refresh it before layout.
+            if !rows.isEmpty, let openingPage, let page = try? openingPage(), page.rows != Array(rows.prefix(12)) {
+                showOpeningPage(page)
+            }
             let cutoff = settings.cutoff(at: Date())
             let retained = rows.prefix(60).filter { $0.isRetained(after: cutoff) }
             if rows != retained { rows = retained }
@@ -111,6 +120,7 @@ final class ClipboardSession: ObservableObject {
         active = true
         self.fullAccess = fullAccess
         self.captureEnabled = captureEnabled
+        if retainingEmptyNotice { retainingEmptyNotice = false }
         loaded = false
         undoAvailable = false
         message = nil
@@ -180,7 +190,10 @@ final class ClipboardSession: ObservableObject {
         pageEnd = false
     }
 
-    func stop() {
+    func stop(keepingEmptyNotice: Bool = false) {
+        let keep = keepingEmptyNotice && category == ClipCategory.all.id &&
+            emptyHistoryNotice == "暂无历史记录"
+        if keep != retainingEmptyNotice { retainingEmptyNotice = keep }
         suspendForSwitch()
         clearPresentation()
         fullAccess = false

@@ -268,7 +268,7 @@ final class KeyboardViewController: UIInputViewController {
         switch notification.name {
         case .NSExtensionHostDidEnterBackground:
             stopDelivery()
-            session.stop()
+            session.stop(keepingEmptyNotice: true)
             presentation.appearanceID = UUID()
         case .NSExtensionHostWillResignActive: session.active = false
         case .NSExtensionHostDidBecomeActive: hostActive()

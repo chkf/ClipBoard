@@ -1,6 +1,32 @@
 import SwiftUI
 import UIKit
 
+// Retain one native label across controller activation and SwiftUI updates.
+// A nil value represents a page we have not read yet, not a confirmed empty one.
+private struct HistoryNotice: UIViewRepresentable {
+    let value: String?
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.text = value
+        label.accessibilityIdentifier = "historyNotice"
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.textColor = .secondaryLabel
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+    func updateUIView(_ label: UILabel, context: Context) {
+        guard label.text != value else { return }
+        UIView.performWithoutAnimation {
+            label.text = value
+            label.setNeedsDisplay()
+            label.layer.displayIfNeeded()
+        }
+    }
+}
+
 struct KeyboardHistory: View {
     @ObservedObject var session: ClipboardSession
     @ObservedObject var presentation: KeyboardPresentation
@@ -159,10 +185,8 @@ struct KeyboardHistory: View {
         case .history:
             // Don't construct a scrolling list for a confirmed empty page.
             // Keep its notice centered in the same viewport through reconnection.
-            if let notice = session.emptyHistoryNotice {
-                note(notice).accessibilityIdentifier("historyNotice")
-            } else if session.rows.isEmpty {
-                Color.clear
+            if session.rows.isEmpty {
+                HistoryNotice(value: session.emptyHistoryNotice).padding(.horizontal, 12)
             } else {
                 history(rowHeight: rowHeight)
             }
