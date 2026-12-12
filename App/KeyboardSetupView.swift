@@ -16,8 +16,16 @@ struct KeyboardSetupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     #if DEBUG && targetEnvironment(simulator)
-                    if !monitor.controlTrace.isEmpty {
-                        Text(monitor.controlTrace).accessibilityIdentifier("controlTrace")
+                    if ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"] != nil {
+                        if !monitor.controlTrace.isEmpty {
+                            Text(monitor.controlTrace).accessibilityIdentifier("controlTrace")
+                        }
+                        if let message = monitor.problem {
+                            Text(message).accessibilityIdentifier("controlFailure")
+                        }
+                        Button(monitor.indicatorAvailable ? "Release" : "Prepare") {
+                            Task { await monitor.prepareControl() }
+                        }.accessibilityIdentifier("testPrepare")
                     }
                     #endif
                     VStack(alignment: .leading, spacing: 15) {

@@ -7,4 +7,5 @@ struct MonitorAttributes: ActivityAttributes {
         let ready: Bool
     }
     let startedAt: Date
+    let keepReady: Bool
 }

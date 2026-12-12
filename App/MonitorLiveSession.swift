@@ -24,14 +24,32 @@ import Foundation
         }
     }
     static var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+    private static var prepared: Indicator? {
+        Indicator.activities.first {
+            $0.activityState == .active && $0.attributes.keepReady && !$0.content.state.ready
+        }
+    }
+    static var isPrepared: Bool { prepared != nil }
     static var hasIndicator: Bool { !Indicator.activities.isEmpty }
+
+    // Optional foreground setup. No event source and no Core Location work
+    // while idle. iOS owns the lifetime of the card, including its expiry.
+    static func prepare() throws {
+        let content = ActivityContent(state: MonitorAttributes.ContentState(ready: false), staleDate: nil)
+        _ = try Indicator.request(attributes: .init(startedAt: Date(), keepReady: true),
+                                  content: content, pushType: nil)
+    }
     static func endOrphans() async {
         for item in Indicator.activities { await item.end(nil, dismissalPolicy: .immediate) }
     }
 
     init() throws {
+        if let existing = Self.prepared {
+            activity = existing
+            return
+        }
         let content = ActivityContent(state: MonitorAttributes.ContentState(ready: false), staleDate: nil)
-        activity = try Indicator.request(attributes: .init(startedAt: Date()), content: content, pushType: nil)
+        activity = try Indicator.request(attributes: .init(startedAt: Date(), keepReady: false), content: content, pushType: nil)
     }
 
     func observe(onFailure: @escaping @MainActor (String) -> Void) {
@@ -85,10 +103,16 @@ import Foundation
         await activity.update(content)
     }
 
-    func close() -> Task<Void, Never> {
+    func close(keepReady: Bool) -> Task<Void, Never> {
         lifecycle?.cancel()
         updates?.cancel()
-        return Task { [activity] in await activity.end(nil, dismissalPolicy: .immediate) }
+        return Task { [activity] in
+            if keepReady && activity.attributes.keepReady && activity.activityState == .active {
+                await activity.update(ActivityContent(state: .init(ready: false), staleDate: nil))
+            } else {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
     }
 
     #if DEBUG && targetEnvironment(simulator)

@@ -33,6 +33,7 @@ struct MonitorView: View {
             Text("需先在快捷指令中设置通知自动化，否则只能检测到变化。运行时需允许通知和使用期间定位，会将复制的文本（可能含密码）保存在本机。可随时停止。")
         }
         .task {
+            monitor.refreshIndicator()
             await monitor.refreshPending()
             #if DEBUG && targetEnvironment(simulator)
             if let prefix = ProcessInfo.processInfo.environment["CLIPBOARD_TEST_BATCH"] {
@@ -110,6 +111,13 @@ struct MonitorView: View {
         Section {
             Toggle("允许快捷指令开启监听", isOn: $monitor.permitsControl)
                 .accessibilityIdentifier("allowMonitorControl")
+            if (monitor.permitsControl || monitor.indicatorAvailable) && !monitor.running && !monitor.starting {
+                Button(monitor.indicatorAvailable ? "结束待命" : "准备后台开关") {
+                    Task { await monitor.prepareControl() }
+                }.disabled(monitor.manual && !monitor.indicatorAvailable)
+                Text("若系统不允许在后台新建实时活动，可以先在这里准备。待命时只留状态卡片，定位和监听均关闭。用快捷指令停止后回到待命。卡片结束后可重新准备。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             if monitor.permitsControl {
                 Text("在「快捷指令」新建一条指令，只添加 Clipboard 的「切换复制监听」。长按控制中心空白处 → 添加控制 → 快捷指令 → 选取这条指令。")
                 Text("首次先在本页开启再停止一次，允许通知、使用期间定位和实时活动。之后按一次在后台尝试启动，再按一次停止。若系统拒绝，快捷指令会提示原因，不会打开 Clipboard。")
