@@ -82,6 +82,6 @@ bash scripts/test-ios.sh
 bash scripts/package-ipa.sh 1.5.0
 ```
 
-使用 Xcode 27 和 iOS 27 模拟器时，运行 `CLIPBOARD_CONTROL_TESTS=1 bash scripts/test-ios.sh` 可单独验证后台快捷指令。测试使用系统 App Intents Testing、提前准备的实时活动和预设模拟位置，跳过真机复制事件与通知。另有一个测试以模拟的定位状态隔离授权和定位时序。请在专用模拟器上运行，测试会授予模拟 App 使用期间定位权限并设置模拟位置。
+使用 Xcode 27 和 iOS 27 模拟器时，运行 `CLIPBOARD_CONTROL_TESTS=1 bash scripts/test-ios.sh` 可单独验证后台快捷指令。测试使用系统 App Intents Testing、提前准备的实时活动和预设模拟位置，跳过真机复制事件与通知。在同一进程先检查拒绝授权，再准备活动，退后台 35 秒后依次验证两轮启停。请在专用模拟器上运行，测试会授予模拟 App 使用期间定位权限并设置模拟位置。
 
 真机 IPA 和 SHA-256 校验文件位于 `build/release/`。GitHub Actions 会在无共享组和有共享组的模拟器上测试真实键盘、主 App 和独立宿主，验证两个包中主 App 与扩展的签名。从 main 手动运行 iOS 工作流并勾选 publish 即可在检查通过后发布。

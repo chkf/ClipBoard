@@ -45,9 +45,7 @@ if [[ "${CLIPBOARD_CONTROL_TESTS:-0}" == 1 ]]; then
   trap 'xcrun simctl location "$device" clear' EXIT
   "${run_tests[@]}" -only-testing:ClipboardUITests/BackgroundControlTests \
     -resultBundlePath build/Tests.xcresult | tee -a build/tests.log
-  for case_name in testNoForegroundWhenNotOptedIn testLiveActivityToggleKeepsOtherAppInFront testSystemLocationAfterForegroundGrace; do
-    grep -Eq "Test Case .*$case_name.*passed" build/tests.log
-  done
+  grep -Eq "Test Case .*testBackgroundControlSequence.*passed" build/tests.log
   exit 0
 fi
 if [[ "${CLIPBOARD_MONITOR_TESTS:-0}" == 1 ]]; then

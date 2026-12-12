@@ -64,11 +64,6 @@ import Foundation
             if !Task.isCancelled { onFailure("实时活动不可用，复制监听已停止。") }
         }
 
-        #if DEBUG && targetEnvironment(simulator)
-        // This fixture exercises the real ActivityKit request but no private
-        // event source, user notifications or location services.
-        if Self.simulatedUpdates { ready = true; return }
-        #endif
         updates = Task { [weak self] in
             do {
                 for try await update in CLLocationUpdate.liveUpdates() {
@@ -115,9 +110,4 @@ import Foundation
         }
     }
 
-    #if DEBUG && targetEnvironment(simulator)
-    static var simulatedUpdates: Bool {
-        ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"] == "activity"
-    }
-    #endif
 }

@@ -231,23 +231,17 @@ private enum MonitorError: LocalizedError {
         guard cycle == run, starting, permitsControl, !Task.isCancelled else { return "已取消开启。" }
         guard UIApplication.shared.isProtectedDataAvailable else { return "请先解锁设备。" }
         let skipEventSource: Bool
-        let checkLocation: Bool
         #if DEBUG && targetEnvironment(simulator)
-        let fixture = ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"]
-        skipEventSource = fixture == "activity" || fixture == "location"
-        checkLocation = !MonitorLiveSession.simulatedUpdates
+        skipEventSource = ProcessInfo.processInfo.environment["CLIPBOARD_CONTROL_FIXTURE"] == "location"
         #else
         skipEventSource = false
-        checkLocation = true
         #endif
         if !skipEventSource && settings.authorizationStatus != .authorized && settings.authorizationStatus != .provisional {
             return "请先在 Clipboard 开启一次监听，并允许发送通知。"
         }
-        if checkLocation {
-            switch CLLocationManager().authorizationStatus {
-            case .authorizedAlways, .authorizedWhenInUse: break
-            default: return "请先在 Clipboard 授权使用 App 期间定位。"
-            }
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: break
+        default: return "请先在 Clipboard 授权使用 App 期间定位。"
         }
         guard MonitorLiveSession.widgetInstalled else { return "缺少实时活动扩展，重签时请保留 ClipboardStatus。" }
         guard MonitorLiveSession.allowed else { return "请在系统设置中允许 Clipboard 实时活动。" }
