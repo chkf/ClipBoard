@@ -60,11 +60,19 @@ class Surface:
         gray = self.rgb[::3]
         ax, ay, aw, ah = self.rect["arrow"]
         cx, cy, cw, ch = self.rect["category"]
-        rx, ry, rw, rh = self.rect["row"]
-        if not (h/2 < ay < h - 120 and rw > w * .94):
+        if not (h/2 < ay < h - 120):
             raise ValueError(f"Invalid on-screen surface geometry: {self.rect}")
         self.arrow = Glyph(gray, self.width, (round(ax + aw/2) - 12, round(ay + ah/2) - 9, 24, 18))
         self.category = Glyph(gray, self.width, (round(cx + 3), round(cy + ch/2) - 14, round(cw - 6), 28))
+        if "notice" in self.rect:
+            x, y, nw, nh = self.rect["notice"]
+            self.notice = Glyph(gray, self.width, (round(x + nw/2) - 40, round(y + nh/2) - 11, 80, 22))
+            self.sample_bottom = round(y + nh + 24)
+            return
+        rx, ry, rw, rh = self.rect["row"]
+        if rw <= w * .94:
+            raise ValueError(f"Invalid on-screen row geometry: {self.rect}")
+        self.sample_bottom = round(ry + 2.8 * rh)
         self.first_row = Glyph(gray, self.width, (round(rx + 8), round(ry + rh/2) - 12, 58, 24))
         if "secondRow" in self.rect:
             x, y, _, height = self.rect["secondRow"]
@@ -118,15 +126,20 @@ class Handoff:
         self.offsets = []
         self.native_frames = 0
         self.last_native = None
+        self.unclassified = 0
 
     def observe(self, frame, number):
         surface = self.surface
         gray = frame[::3]
         score, dy = max(((surface.arrow.score(gray, shift), shift) for shift in self.shifts), key=lambda pair: pair[0])
         if score >= .67:
-            labels = [surface.category, surface.first_row, surface.second_row]
-            if any(glyph.score(gray, dy) < threshold for glyph, threshold in zip(labels, (.60, .56, .56))):
-                raise ValueError(f"Visible keyboard lost a category or record on frame {number}")
+            if surface.category.score(gray, dy) < .60:
+                raise ValueError(f"Visible keyboard lost its category on frame {number}")
+            if "notice" in surface.rect:
+                if surface.notice.score(gray, dy) < .56:
+                    raise ValueError(f"Empty notice missing on frame {number}, shift {dy}")
+            elif any(glyph.score(gray, dy) < .56 for glyph in (surface.first_row, surface.second_row)):
+                raise ValueError(f"Visible keyboard lost a record on frame {number}")
             if self.first is None:
                 self.first = number
             self.offsets.append(dy)
@@ -138,40 +151,49 @@ class Handoff:
         else:
             # A moving system keyboard still has keycaps or letters. A plain input
             # view between the two keyboards cannot count as a native frame.
+            self.unclassified += 1
             top = round(surface.rect["arrow"][1]) + 4
-            bottom = round(surface.rect["row"][1] + 2.8 * surface.rect["row"][3])
+            bottom = surface.sample_bottom
             samples = b"".join(gray[y*surface.width+10:(y+1)*surface.width-10:3] for y in range(top, bottom, 3))
             if max(samples) - min(samples) < 40:
                 raise ValueError(f"Empty keyboard between the native keys and Clipboard on frame {number}")
 
 
-def inspect_recording(video, surface, native):
+def inspect_recording(video, surface, native, empty):
     w, h = surface.width, surface.height
     decoder = subprocess.Popen(["ffmpeg", "-v", "error", "-i", video, "-an", "-vf",
         f"scale={w}:{h}:flags=area,settb=1/30,setpts=N", "-enc_time_base", "1:30", "-fps_mode", "passthrough",
         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], stdout=subprocess.PIPE)
-    track = Handoff(surface, native)
+    tracks = {(True, False, True): Handoff(surface, native),
+              (False, True, True): Handoff(empty, native),
+              (False, True, False): Handoff(empty, native)}
     number = 0
     try:
         while frame := decoder.stdout.read(w*h*3):
             if len(frame) != w*h*3:
                 raise ValueError("Incomplete video frame")
+            # Require a wide saturated marker so a status icon can't start a pass.
             marker = round(w * .94) * 3
-            if any(frame[p] > 185 and frame[p + 1] < 90 and frame[p + 2] > 185
-                   for p in range(marker, (h // 3) * w * 3, w*3)):
-                track.observe(frame, number)
+            for p in range(marker, (h // 3) * w * 3, w*3):
+                if max(frame[p:p+3]) < 200 or min(frame[p:p+3]) > 60:
+                    continue
+                color = tuple(c > 180 for c in frame[p:p+3])
+                if color in tracks and all(abs(frame[p+i] - frame[p+i-24*3]) < 30 for i in range(3)):
+                    tracks[color].observe(frame, number)
+                    break
             number += 1
     finally:
         decoder.stdout.close()
         status = decoder.wait()
-    if status or track.native_frames < 1 or len(track.offsets) < 2:
-        raise ValueError(f"Incomplete handoff: decoder={status}, system frames={track.native_frames}, Clipboard frames={len(track.offsets)}")
-    travel = max(track.offsets) - min(track.offsets)
-    if travel > 4:
-        raise ValueError(f"Visible categories moved by {travel} pt")
-    print(f"{track.native_frames} verified native frames, then categories and both record labels visible on all "
-          f"{len(track.offsets)} Clipboard frames; vertical travel {travel} pt", flush=True)
-    return track
+    for name, track in zip(("records", "empty #1", "empty #2"), tracks.values()):
+        if status or track.native_frames < 1 or len(track.offsets) < 2:
+            raise ValueError(f"Incomplete {name} handoff: decoder={status}, system frames={track.native_frames}, Clipboard frames={len(track.offsets)}")
+        travel = max(track.offsets) - min(track.offsets)
+        if travel > 4:
+            raise ValueError(f"Visible categories moved by {travel} pt")
+        print(f"{name}: {track.native_frames} verified native frames, {track.unclassified} unclassified before entry, "
+              f"then category and content visible on all {len(track.offsets)} Clipboard frames; vertical travel {travel} pt", flush=True)
+    return list(tracks.values())
 
 
 def check_blank_frame_controls(surface, native):
@@ -195,18 +217,39 @@ def motion(directory, video, preview):
     surface = Surface(directory, "ClipboardMotionGeometry", "ClipboardMotionReference")
     native = NativeKeys(directory, surface)
     check_blank_frame_controls(surface, native)
-    track = inspect_recording(video, surface, native)
+    empty = Surface(directory, "EmptyMotionGeometry", "EmptyMotionReference")
+    # Prove the detector catches a one-frame loss of just the empty label.
+    erased = bytearray(empty.rgb)
+    glyph = empty.notice
+    for y in range(glyph.y, glyph.y + glyph.height):
+        p = (y * empty.width + glyph.x) * 3
+        erased[p:p+glyph.width*3] = erased[p-60:p-57] * glyph.width
+    control = Handoff(empty, native)
+    control.observe(empty.rgb, 0)
+    try:
+        control.observe(erased, 1)
+    except ValueError as error:
+        if "Empty notice missing" not in str(error):
+            raise
+    else:
+        raise ValueError("The detector accepted a single missing empty notice")
+    print("Detected a single missing empty notice with the category still visible", flush=True)
+    tracks = inspect_recording(video, surface, native, empty)
     frames = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", video]))["frames"]
-    first_time = float(frames[track.first]["best_effort_timestamp_time"])
-    native_time = float(frames[track.last_native]["best_effort_timestamp_time"])
-    # Expand held native frames before trimming a variable-rate simctl recording.
-    start = max(0, min(first_time - .5, native_time - .2))
-    duration = first_time - start + 3
+    # Include each handoff, including any intermediate keyboard before our first frame.
+    # Expand held native frames before trimming the variable-rate simctl recording.
+    spans = []
+    for track in tracks:
+        first = float(frames[track.first]["best_effort_timestamp_time"])
+        native_time = float(frames[track.last_native]["best_effort_timestamp_time"])
+        start = max(0, min(first - .5, native_time - .2))
+        spans.append(f"between(t,{start:.4f},{first + 2:.4f})")
+    selection = "+".join(spans)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-an", "-vf",
-        f"fps=30,trim=start={start},setpts=PTS-STARTPTS,scale=480:-2", "-t", str(duration), "-c:v", "libx264",
+        f"fps=30,select='{selection}',setpts=N/(30*TB),scale=480:-2", "-c:v", "libx264",
         "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart", preview], check=True)
-    inspect_recording(preview, surface, native)
+    inspect_recording(preview, surface, native, empty)
 
 
 if __name__ == "__main__":

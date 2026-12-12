@@ -11,7 +11,6 @@ final class ClipboardSession: ObservableObject {
     @Published private(set) var settings = HistorySettings()
     @Published private(set) var loaded = false
     @Published private(set) var entryPhase = KeyboardEntryPhase.preparing
-    @Published private(set) var checkingInitialPasteboard = false
     @Published private(set) var copied = 0
     @Published private(set) var message: String?
     @Published private(set) var captureError: String?
@@ -55,6 +54,17 @@ final class ClipboardSession: ObservableObject {
         self.open = open
     }
 
+    // OpeningPage already tells us what's stored. A pasteboard probe can add a
+    // record later, but must not hide a confirmed empty page during a handoff.
+    var emptyHistoryNotice: String? {
+        guard rows.isEmpty else { return nil }
+        if let problem = message ?? captureError { return problem }
+        if !fullAccess, entryPhase == .history || entryPhase == .unavailable {
+            return "打开「允许完全访问」可记录新内容。"
+        }
+        return entryPhase == .history ? "暂无历史记录" : nil
+    }
+
     func start(fullAccess: Bool, captureEnabled: Bool = true) {
         let resuming = !active
         if monitor != nil, fullAccess == self.fullAccess, captureEnabled == self.captureEnabled {
@@ -83,9 +93,6 @@ final class ClipboardSession: ObservableObject {
         active = true
         self.fullAccess = fullAccess
         self.captureEnabled = captureEnabled
-        // Keep a settled empty page on a warm switch. Pasteboard IPC begins in
-        // tick, after UIKit has returned from the input-mode handoff.
-        checkingInitialPasteboard = fullAccess && captureEnabled && (!reuse || checkingInitialPasteboard)
         loaded = false
         undoAvailable = false
         message = nil
@@ -177,7 +184,6 @@ final class ClipboardSession: ObservableObject {
         loaded = false
         rows = []
         message = nil
-        checkingInitialPasteboard = false
     }
 
     private func resetCaptureFailure() {
@@ -219,7 +225,6 @@ final class ClipboardSession: ObservableObject {
             guard state.event?.stamp != stamp || verifiedStamp != stamp else { return }
             guard SystemPasteboard.hasCaptureContent else {
                 resetCaptureFailure()
-                if checkingInitialPasteboard { checkingInitialPasteboard = false }
                 return
             }
             if failedStamp == stamp, failedAttempts >= 3 || Date() < retryAfter { return }
@@ -228,7 +233,6 @@ final class ClipboardSession: ObservableObject {
                 guard let self else { return }
                 defer {
                     if self.generation == cycle, self.captureStamp == stamp {
-                        if self.checkingInitialPasteboard { self.checkingInitialPasteboard = false }
                         self.capture = nil
                         self.captureStamp = nil
                     }

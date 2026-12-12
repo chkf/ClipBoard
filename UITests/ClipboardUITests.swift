@@ -340,6 +340,41 @@ final class ClipboardUITests: XCTestCase {
             "row": short.frame, "secondRow": earlier.frame
         ], panelTop: CGFloat(samples[2]))
         fixture.buttons["Finish measurement"].tap()
+
+        // Clear only the simulator fixture's ordinary records, then use the
+        // system globe in the same field. Don't reopen the app or force an IME.
+        fixture.buttons["Clear system clipboard"].tap()
+        XCTAssertTrue(fixture.staticTexts["copyStatus"].wait(for: \.label, toEqual: "Clipboard cleared", timeout: 5))
+        openActions(in: fixture)
+        tapKeyboard(fixture.buttons["clearHistory"], in: fixture)
+        tapKeyboard(fixture.buttons["confirmClear"], in: fixture)
+        let empty = label("暂无历史记录", in: fixture)
+        XCTAssertTrue(waitFor(empty), fixture.debugDescription)
+        let globe = systemSwitchKey(in: fixture)
+        for pass in 1...2 {
+            XCTAssertTrue(globe.waitForExistence(timeout: 5))
+            globe.tap()
+            XCTAssertTrue(empty.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(englishKey.waitForExistence(timeout: 8), fixture.debugDescription)
+            fixture.buttons["Track keyboard"].tap()
+            XCTAssertTrue(globe.waitForExistence(timeout: 5))
+            globe.tap()
+            XCTAssertTrue(waitFor(empty), fixture.debugDescription)
+            if pass == 1 {
+                screenshot("EmptyMotionReference", in: fixture)
+                attachGeometry("EmptyMotionGeometry", in: fixture, fields: [
+                    "notice": empty.frame, "arrow": fixture.buttons["expandCategories"].frame,
+                    "category": fixture.buttons["tab-all"].frame
+                ], panelTop: CGFloat(samples[2]))
+            } else {
+                try await Task.sleep(for: .seconds(1))
+                XCTAssertTrue(empty.exists)
+            }
+            fixture.buttons["Finish measurement"].tap()
+        }
+        copyInFixture("second")
+        XCTAssertTrue(waitFor(short))
+        XCTAssertFalse(empty.exists)
     }
 
     func testHistoryManagementAndFullWidthRowsAcrossHosts() throws {
